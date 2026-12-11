@@ -22,6 +22,8 @@ export function useDiscovery(deviceId: number) {
       qc.invalidateQueries({ queryKey: ["device", deviceId] });
       qc.invalidateQueries({ queryKey: ["neighbors", deviceId] });
       qc.invalidateQueries({ queryKey: ["inventory", deviceId] });
+      qc.invalidateQueries({ queryKey: ["health", deviceId] });
+      qc.invalidateQueries({ queryKey: ["health-summary"] });
       qc.invalidateQueries({ queryKey: ["firmware"] });
       qc.invalidateQueries({ queryKey: ["devices"] });
     }

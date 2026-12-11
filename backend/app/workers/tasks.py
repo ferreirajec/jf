@@ -47,7 +47,7 @@ async def _queue_stale(db) -> int:
     )
     devices = await db.scalars(
         select(Device).where(
-            Device.credential_id.is_not(None),
+            or_(Device.credential_id.is_not(None), Device.ssh_credential_id.is_not(None)),
             or_(Device.last_discovered_at.is_(None), Device.last_discovered_at < cutoff),
             Device.id.not_in(active),
         )

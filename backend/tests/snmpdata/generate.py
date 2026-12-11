@@ -176,9 +176,134 @@ def cisco_switch() -> dict[str, tuple[str, str]]:
         rows[f"{rem}.10.{i}"] = ("4", "Arista Networks EOS version 4.30.1F")
     # Management address 10.0.0.2 of the first neighbour, encoded in the index.
     rows["1.0.8802.1.1.2.1.4.2.1.3.0.49.1.1.4.10.0.0.2"] = ("2", "2")
+
+    # CISCO-ENVMON-MIB. State: 1 normal, 2 warning, 3 critical, 5 notPresent.
+    env = "1.3.6.1.4.1.9.9.13.1"
+    rows[f"{env}.3.1.2.1008"] = ("4", "Switch 1 - Inlet Temp Sensor")
+    rows[f"{env}.3.1.3.1008"] = ("66", "38")  # Gauge32, celsius
+    rows[f"{env}.3.1.4.1008"] = ("2", "60")  # shutdown threshold
+    rows[f"{env}.3.1.6.1008"] = ("2", "1")
+    for idx, name, state in [(1005, "Switch 1 - FAN 1", 1), (1006, "Switch 1 - FAN 2", 2)]:
+        rows[f"{env}.4.1.2.{idx}"] = ("4", name)
+        rows[f"{env}.4.1.3.{idx}"] = ("2", str(state))
+    for idx, name, state in [
+        (1003, "Sw1, PS1 Normal, RPS Not Present", 1),
+        (1004, "Sw1, PS2 Not Present", 5),
+    ]:
+        rows[f"{env}.5.1.2.{idx}"] = ("4", name)
+        rows[f"{env}.5.1.3.{idx}"] = ("2", str(state))
+    return rows
+
+
+def entity_rows(entities: list[tuple]) -> dict[str, tuple[str, str]]:
+    rows = {}
+    e = "1.3.6.1.2.1.47.1.1.1.1"
+    for idx, parent, cls, name, descr, hw, fw, sw, serial, mfg, model, fru in entities:
+        for col, tag, value in [
+            (2, "4", descr),
+            (4, "2", str(parent)),
+            (5, "2", str(cls)),
+            (7, "4", name),
+            (8, "4", hw),
+            (9, "4", fw),
+            (10, "4", sw),
+            (11, "4", serial),
+            (12, "4", mfg),
+            (13, "4", model),
+            (16, "2", str(fru)),
+        ]:
+            rows[f"{e}.{col}.{idx}"] = (tag, value)
+    return rows
+
+
+def arista_leaf() -> dict[str, tuple[str, str]]:
+    """Arista leaf with standard ENTITY-SENSOR-MIB readings and Arista thresholds."""
+    rows = {
+        "1.3.6.1.2.1.1.1.0": (
+            "4",
+            "Arista Networks EOS version 4.30.1F running on an Arista Networks DCS-7050SX3-48YC8",
+        ),
+        "1.3.6.1.2.1.1.2.0": ("6", "1.3.6.1.4.1.30065.1.3011.7050.3741.48"),
+        "1.3.6.1.2.1.1.3.0": ("67", "98765432"),
+        "1.3.6.1.2.1.1.5.0": ("4", "lab-leaf-01"),
+        "1.3.6.1.2.1.1.6.0": ("4", "LIS1 Rack B03"),
+    }
+    m = "Arista Networks"
+    rows |= entity_rows(
+        [
+            (
+                1,
+                0,
+                3,
+                "Chassis",
+                "DCS-7050SX3-48YC8",
+                "11.02",
+                "",
+                "4.30.1F",
+                "JPE21330511",
+                m,
+                "DCS-7050SX3-48YC8",
+                2,
+            ),
+            (100006001, 1, 8, "Cpu temp sensor", "", "", "", "", "", "", "", 2),
+            (100006002, 1, 8, "Switch chip temp sensor", "", "", "", "", "", "", "", 2),
+            (
+                100601110,
+                1,
+                6,
+                "PowerSupply1",
+                "PowerSupply1",
+                "",
+                "",
+                "",
+                "EEWT2140311",
+                m,
+                "PWR-500AC-F",
+                1,
+            ),
+            (100601111, 100601110, 8, "PowerSupply1/1", "", "", "", "", "", "", "", 2),
+            (
+                100601120,
+                1,
+                6,
+                "PowerSupply2",
+                "PowerSupply2",
+                "",
+                "",
+                "",
+                "EEWT2140312",
+                m,
+                "PWR-500AC-F",
+                1,
+            ),
+            (100601121, 100601120, 8, "PowerSupply2/1", "", "", "", "", "", "", "", 2),
+            (100701110, 1, 7, "Fan1/1", "Fan1/1", "", "", "", "", m, "FAN-7002-F", 1),
+            (100701111, 100701110, 8, "Fan1/1 sensor", "", "", "", "", "", "", "", 2),
+            (100701210, 1, 7, "Fan2/1", "Fan2/1", "", "", "", "", m, "FAN-7002-F", 1),
+            (100701211, 100701210, 8, "Fan2/1 sensor", "", "", "", "", "", "", "", 2),
+        ]
+    )
+    # ENTITY-SENSOR-MIB: 1 type (8 celsius, 10 rpm, 12 truthvalue), 2 scale (9 units),
+    # 3 precision, 4 value, 5 operStatus (1 ok, 2 unavailable, 3 nonoperational).
+    s, t = "1.3.6.1.2.1.99.1.1.1", "1.3.6.1.4.1.30065.3.12.1.1.1"
+    for idx, sensor_type, precision, value, status, warn, crit in [
+        (100006001, 8, 1, 512, 1, 850, 950),  # 51.2 °C, warn 85, crit 95
+        (100006002, 8, 1, 885, 1, 850, 1000),  # 88.5 °C: above the warning threshold
+        (100601111, 12, 0, 1, 1, None, None),  # power supply 1 OK
+        (100601121, 12, 0, 2, 3, None, None),  # power supply 2 failed
+        (100701111, 10, 0, 7800, 1, None, None),
+        (100701211, 10, 0, 0, 2, None, None),  # fan 2 unavailable
+    ]:
+        for col, val in ((1, sensor_type), (2, 9), (3, precision), (4, value), (5, status)):
+            rows[f"{s}.{col}.{idx}"] = ("2", str(val))
+        rows[f"{s}.6.{idx}"] = ("4", {8: "Celsius", 10: "RPM", 12: ""}[sensor_type])
+        for col, val in ((3, warn), (4, crit)):
+            # Arista reports a missing threshold as a huge sentinel value.
+            rows[f"{t}.{col}.{idx}"] = ("2", str(val if val is not None else 2147483647))
     return rows
 
 
 if __name__ == "__main__":
     write("cisco-switch", cisco_switch())
-    print("written cisco-switch.snmprec")
+    write("arista-leaf", arista_leaf())
+    print("written cisco-switch.snmprec, arista-leaf.snmprec")

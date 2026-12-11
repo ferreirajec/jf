@@ -1,0 +1,2 @@
+Hostname: lab-leaf-02
+FQDN:     lab-leaf-02.example.net

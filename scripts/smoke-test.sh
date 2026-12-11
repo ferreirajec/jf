@@ -65,6 +65,44 @@ if [ -n "${SNMP_HOST:-}" ]; then
     python3 -c 'import json,sys; d=json.load(sys.stdin); print("  ", d["vendor"], d["model"], d["firmware_version"]); assert d["status"] == "online"'
   curl -fsS "$API/devices/$DEV/inventory" -H "Authorization: Bearer $TOKEN" |
     python3 -c 'import json,sys; i=json.load(sys.stdin); print("   inventory:", len(i), "components"); assert i'
+  curl -fsS "$API/devices/$DEV/health" -H "Authorization: Bearer $TOKEN" |
+    python3 -c 'import json,sys; h=json.load(sys.stdin); print("   health:", h["status"], len(h["sensors"]), "readings")'
+  curl -fsS -X DELETE "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN"
+  curl -fsS -X DELETE "$API/credentials/$CRED" -H "Authorization: Bearer $TOKEN"
+  echo "  OK"
+fi
+
+# Optional: SSH (CLI) discovery through the worker. Set SSH_HOST, SSH_USER and
+# SSH_PASSWORD (and SSH_PORT, SSH_PLATFORM, SSH_ENABLE_SECRET).
+if [ -n "${SSH_HOST:-}" ]; then
+  echo "SSH discovery of $SSH_HOST:${SSH_PORT:-22}:"
+  CRED=$(SSH_CRED_NAME="ssh-$HOST" python3 -c '
+import json, os
+body = {"name": os.environ["SSH_CRED_NAME"], "kind": "ssh",
+        "username": os.environ["SSH_USER"], "password": os.environ["SSH_PASSWORD"]}
+if os.environ.get("SSH_ENABLE_SECRET"):
+    body["enable_secret"] = os.environ["SSH_ENABLE_SECRET"]
+print(json.dumps(body))' |
+    curl -fsS -X POST "$API/credentials" -H "Authorization: Bearer $TOKEN" \
+      -H 'Content-Type: application/json' -d @- |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  PLATFORM=${SSH_PLATFORM:+\"$SSH_PLATFORM\"}
+  DEV=$(curl -fsS -X POST "$API/devices" -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' \
+    -d "{\"hostname\":\"ssh-$HOST\",\"management_ip\":\"$SSH_HOST\",\"ssh_port\":${SSH_PORT:-22},\"ssh_platform\":${PLATFORM:-null},\"vendor\":\"?\",\"device_type\":\"switch\",\"ssh_credential_id\":$CRED}" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  curl -fsS -X POST "$API/devices/$DEV/discover" -H "Authorization: Bearer $TOKEN" >/dev/null
+  STATUS=pending
+  for _ in $(seq 1 45); do
+    STATUS=$(curl -fsS "$API/devices/$DEV/discovery-runs" -H "Authorization: Bearer $TOKEN" |
+      python3 -c 'import json,sys; r=json.load(sys.stdin)[0]; print(r["status"]); r["error"] and print(r["error"], file=sys.stderr)')
+    [ "$STATUS" = success ] || [ "$STATUS" = failed ] && break
+    sleep 2
+  done
+  echo "  run: $STATUS"
+  [ "$STATUS" = success ]
+  curl -fsS "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN" |
+    python3 -c 'import json,sys; d=json.load(sys.stdin); print("  ", d["discovery_plugin"], d["vendor"], d["model"], d["firmware_version"]); assert d["status"] == "online" and d["firmware_version"]'
   curl -fsS -X DELETE "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN"
   curl -fsS -X DELETE "$API/credentials/$CRED" -H "Authorization: Bearer $TOKEN"
   echo "  OK"

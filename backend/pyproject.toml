@@ -17,6 +17,8 @@ dependencies = [
     "pysnmp>=7.1,<8",
     "cryptography>=43",
     "celery[redis]>=5.4",
+    "netmiko>=4.4,<5",
+    "ntc-templates>=7",
 ]
 
 [project.optional-dependencies]
@@ -27,6 +29,7 @@ dev = [
     "aiosqlite>=0.20",
     "ruff>=0.6",
     "snmpsim>=1.1",
+    "asyncssh>=2.17",
 ]
 
 [build-system]
@@ -40,6 +43,10 @@ include = ["app*"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
+filterwarnings = [
+    # asyncssh (test-only SSH simulator) still imports DSA types.
+    "ignore:DSA is deprecated:cryptography.utils.CryptographyDeprecationWarning",
+]
 testpaths = ["tests"]
 
 [tool.ruff]

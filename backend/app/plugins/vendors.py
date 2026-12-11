@@ -5,7 +5,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
-from app.plugins.base import PluginCapability, PluginCategory, PluginMetadata
+from app.plugins import health
+from app.plugins.base import HealthSensorInfo, PluginCapability, PluginCategory, PluginMetadata
 from app.plugins.registry import register_plugin
 from app.plugins.snmp_generic import GenericSnmpPlugin, text
 
@@ -16,6 +17,7 @@ _CAPS = (
     PluginCapability.DISCOVER_DEVICES,
     PluginCapability.DISCOVER_NEIGHBORS,
     PluginCapability.COLLECT_INVENTORY,
+    PluginCapability.COLLECT_HEALTH,
 )
 
 
@@ -30,12 +32,41 @@ class CiscoPlugin(GenericSnmpPlugin):
     # "Version 15.2(4)E10," (IOS/IOS-XE) and "Version 9.3(10)" (NX-OS)
     firmware_patterns = (r"Version\s+([\w.()\-]+)",)
 
+    async def health_sensors(self, client: SnmpClient) -> list[HealthSensorInfo]:
+        # CISCO-ENVMON-MIB has the vendor's own verdict for fans, supplies and
+        # temperatures; newer platforms only have CISCO-ENTITY-SENSOR-MIB.
+        return (
+            await health.cisco_envmon(client)
+            or await health.entity_sensors(
+                client, health.CISCO_ENTITY_SENSOR, "cisco-entity-sensor"
+            )
+            or await health.entity_sensors(client)
+        )
+
 
 @register_plugin
 class AristaPlugin(GenericSnmpPlugin):
     metadata: ClassVar = _meta("arista", "Arista", PluginCategory.NETWORK, "EOS")
     enterprise_ids = (30065,)
     firmware_patterns = (r"EOS version\s+([\w.\-]+)",)
+    # ARISTA-ENTITY-SENSOR-MIB aristaEntSensorThresholdEntry: 3 highWarning,
+    # 4 highCritical, in the same units as the sensor value.
+    THRESHOLDS = "1.3.6.1.4.1.30065.3.12.1.1.1"
+
+    async def health_sensors(self, client: SnmpClient) -> list[HealthSensorInfo]:
+        sensors = await health.entity_sensors(client)
+        if not sensors:
+            return sensors
+        rows = health.table_rows(await client.walk(self.THRESHOLDS), self.THRESHOLDS)
+        raw = health.table_rows(await client.walk(health.ENTITY_SENSOR), health.ENTITY_SENSOR)
+        for sensor in sensors:
+            row, value = rows.get(sensor.ent_index or -1, {}), raw.get(sensor.ent_index or -1, {})
+            for col, attr in ((3, "threshold_warning"), (4, "threshold_critical")):
+                limit = row.get(col)
+                # Arista reports "no threshold" with very large sentinel values.
+                if isinstance(limit, int) and abs(limit) < 1_000_000_000:
+                    setattr(sensor, attr, health.scaled(limit, value.get(2), value.get(3)))
+        return sensors
 
 
 @register_plugin

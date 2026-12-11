@@ -18,6 +18,9 @@ class DeviceBase(BaseModel):
     rack: str | None = None
     credential_id: int | None = None
     snmp_port: int = Field(default=161, ge=1, le=65535)
+    ssh_credential_id: int | None = None
+    ssh_port: int = Field(default=22, ge=1, le=65535)
+    ssh_platform: str | None = Field(default=None, max_length=32)
 
     @field_serializer("management_ip")
     def _ip(self, ip: IPv4Address | IPv6Address) -> str:
@@ -41,6 +44,9 @@ class DeviceUpdate(BaseModel):
     rack: str | None = None
     credential_id: int | None = None
     snmp_port: int | None = Field(default=None, ge=1, le=65535)
+    ssh_credential_id: int | None = None
+    ssh_port: int | None = Field(default=None, ge=1, le=65535)
+    ssh_platform: str | None = Field(default=None, max_length=32)
 
 
 class DeviceOut(DeviceBase):
@@ -56,6 +62,8 @@ class DeviceOut(DeviceBase):
     discovery_plugin: str | None
     last_discovered_at: datetime | None
     last_discovery_error: str | None
+    health_status: str
+    health_checked_at: datetime | None
     created_at: datetime
     updated_at: datetime
 

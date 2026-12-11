@@ -1,4 +1,5 @@
-"""Run one discovery: talk SNMP to the device, update inventory and neighbours."""
+"""Run one discovery: talk SNMP and/or SSH to the device, then update its inventory,
+firmware, neighbours and health."""
 
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.discovery.snmp import SnmpAuth, SnmpClient, SnmpError, SnmpV2c, SnmpV3
+from app.discovery.ssh import SshAuth, SshError, discover_ssh
 from app.models import (
     Credential,
     CredentialKind,
@@ -21,11 +23,13 @@ from app.models import (
     DeviceType,
     DiscoveryRun,
     FirmwareChange,
+    HealthSensor,
     InventoryItem,
     RunStatus,
 )
 from app.plugins import select_snmp_plugin
 from app.plugins.base import DiscoveryResult
+from app.plugins.health import overall_status
 from app.plugins.snmp_generic import SYS_DESCR, SYS_OBJECT_ID, text
 
 logger = structlog.get_logger("dcm.discovery")
@@ -36,13 +40,34 @@ def snmp_auth(credential: Credential) -> SnmpAuth:
     if credential.kind == CredentialKind.SNMP_V2C:
         return SnmpV2c(community=secrets["community"])
     return SnmpV3(
-        username=credential.snmp_username or "",
+        username=credential.username or "",
         auth_protocol=credential.auth_protocol,  # type: ignore[arg-type]
         auth_password=secrets.get("auth_password"),
         priv_protocol=credential.priv_protocol,  # type: ignore[arg-type]
         priv_password=secrets.get("priv_password"),
         context_name=credential.context_name or "",
     )
+
+
+def ssh_auth(credential: Credential) -> SshAuth:
+    secrets = credential.secrets
+    return SshAuth(
+        username=credential.username or "",
+        password=secrets.get("password"),
+        private_key=secrets.get("private_key"),
+        passphrase=secrets.get("passphrase"),
+        enable_secret=secrets.get("enable_secret"),
+    )
+
+
+def merge(results: list[DiscoveryResult]) -> DiscoveryResult:
+    """Combine SNMP and SSH results: the first one wins, later ones fill the gaps."""
+    merged = dataclasses.replace(results[0])
+    for other in results[1:]:
+        for field in dataclasses.fields(merged):
+            if not getattr(merged, field.name) and getattr(other, field.name):
+                setattr(merged, field.name, getattr(other, field.name))
+    return merged
 
 
 async def discover_with(host: str, port: int, auth: SnmpAuth) -> tuple[str, DiscoveryResult]:
@@ -120,71 +145,148 @@ async def run_discovery(db: AsyncSession, run_id: int) -> DiscoveryRun:
     run.started_at = datetime.now(UTC)
     await db.commit()
 
+    results: list[tuple[str, DiscoveryResult]] = []
+    errors: list[str] = []
     try:
-        if device.credential_id is None:
-            raise SnmpError("device has no credential")
-        credential = await db.get(Credential, device.credential_id)
-        assert credential is not None
-        plugin, result = await asyncio.wait_for(
-            discover_with(device.management_ip, device.snmp_port, snmp_auth(credential)),
-            timeout=120,
-        )
-    except (SnmpError, TimeoutError) as exc:
-        message = str(exc) or "discovery timed out"
-        log.warning("discovery failed", error=message)
-        device.status = DeviceStatus.UNREACHABLE
-        device.last_discovery_error = message
-        run.status, run.error = RunStatus.FAILED, message
+        if device.credential_id is None and device.ssh_credential_id is None:
+            errors.append("device has no credential")
+        if device.credential_id is not None:
+            credential = await db.get(Credential, device.credential_id)
+            assert credential is not None
+            try:
+                results.append(
+                    await asyncio.wait_for(
+                        discover_with(
+                            device.management_ip, device.snmp_port, snmp_auth(credential)
+                        ),
+                        timeout=120,
+                    )
+                )
+            except (SnmpError, TimeoutError) as exc:
+                errors.append(f"SNMP: {exc or 'discovery timed out'}")
+        if device.ssh_credential_id is not None:
+            credential = await db.get(Credential, device.ssh_credential_id)
+            assert credential is not None
+            try:
+                results.append(
+                    await asyncio.wait_for(
+                        discover_ssh(
+                            device.management_ip,
+                            device.ssh_port,
+                            ssh_auth(credential),
+                            device.ssh_platform,
+                            get_settings().ssh_timeout_seconds,
+                        ),
+                        timeout=180,
+                    )
+                )
+            except (SshError, TimeoutError) as exc:
+                errors.append(f"SSH: {exc or 'discovery timed out'}")
     except Exception as exc:  # unexpected: record it and keep the worker alive
         log.exception("discovery crashed")
         device.last_discovery_error = f"internal error: {exc}"
         run.status, run.error = RunStatus.FAILED, f"internal error: {exc}"
     else:
-        previous_firmware = device.firmware_version
-        had_firmware_history = await db.scalar(
-            select(FirmwareChange.id).where(FirmwareChange.device_id == device.id).limit(1)
-        )
-        _apply(device, result, plugin)
-        if result.firmware_version and (
-            result.firmware_version != previous_firmware or not had_firmware_history
-        ):
-            db.add(
-                FirmwareChange(
-                    device_id=device.id,
-                    # A version typed in by hand before the first discovery is not history.
-                    previous_version=previous_firmware if had_firmware_history else None,
-                    new_version=result.firmware_version,
-                    discovery_run_id=run.id,
-                )
-            )
-        await db.execute(delete(InventoryItem).where(InventoryItem.device_id == device.id))
-        for item in result.inventory:
-            db.add(InventoryItem(device_id=device.id, **dataclasses.asdict(item)))
-        await db.execute(delete(DeviceNeighbor).where(DeviceNeighbor.device_id == device.id))
-        for n in result.neighbors:
-            db.add(
-                DeviceNeighbor(
-                    device_id=device.id,
-                    local_port=n.local_port,
-                    remote_system_name=n.remote_system_name,
-                    remote_port=n.remote_port,
-                    remote_port_description=n.remote_port_description,
-                    remote_chassis_id=n.remote_chassis_id,
-                    remote_management_ip=n.remote_management_ip,
-                    remote_system_description=n.remote_system_description,
-                    remote_device_id=await _match_device(
-                        db, device.id, n.remote_system_name, n.remote_management_ip
-                    ),
-                )
-            )
-        run.status, run.plugin = RunStatus.SUCCESS, plugin
-        log.info(
-            "discovery succeeded",
-            plugin=plugin,
-            neighbors=len(result.neighbors),
-            inventory=len(result.inventory),
-        )
+        if results:
+            await _store(db, device, run, results, errors, log)
+        else:
+            message = "; ".join(errors)
+            log.warning("discovery failed", error=message)
+            device.status = DeviceStatus.UNREACHABLE
+            device.last_discovery_error = message
+            device.health_status = "unknown"
+            run.status, run.error = RunStatus.FAILED, message
 
     run.finished_at = datetime.now(UTC)
     await db.commit()
     return run
+
+
+async def _store(
+    db: AsyncSession,
+    device: Device,
+    run: DiscoveryRun,
+    results: list[tuple[str, DiscoveryResult]],
+    errors: list[str],
+    log: structlog.typing.FilteringBoundLogger,
+) -> None:
+    """Save a successful (possibly partial) discovery."""
+    plugin = "+".join(name for name, _ in results)
+    result = merge([r for _, r in results])
+    previous_firmware = device.firmware_version
+    had_firmware_history = await db.scalar(
+        select(FirmwareChange.id).where(FirmwareChange.device_id == device.id).limit(1)
+    )
+    _apply(device, result, plugin)
+    if result.firmware_version and (
+        result.firmware_version != previous_firmware or not had_firmware_history
+    ):
+        db.add(
+            FirmwareChange(
+                device_id=device.id,
+                # A version typed in by hand before the first discovery is not history.
+                previous_version=previous_firmware if had_firmware_history else None,
+                new_version=result.firmware_version,
+                discovery_run_id=run.id,
+            )
+        )
+    await db.execute(delete(InventoryItem).where(InventoryItem.device_id == device.id))
+    for item in result.inventory:
+        db.add(InventoryItem(device_id=device.id, **dataclasses.asdict(item)))
+    await db.execute(delete(DeviceNeighbor).where(DeviceNeighbor.device_id == device.id))
+    for n in result.neighbors:
+        db.add(
+            DeviceNeighbor(
+                device_id=device.id,
+                local_port=n.local_port,
+                remote_system_name=n.remote_system_name,
+                remote_port=n.remote_port,
+                remote_port_description=n.remote_port_description,
+                remote_chassis_id=n.remote_chassis_id,
+                remote_management_ip=n.remote_management_ip,
+                remote_system_description=n.remote_system_description,
+                remote_device_id=await _match_device(
+                    db, device.id, n.remote_system_name, n.remote_management_ip
+                ),
+            )
+        )
+    if result.health is not None:
+        await _store_health(db, device, result, log)
+    # A partial success keeps the failed method's error visible on the run.
+    partial = "; ".join(errors) or None
+    device.last_discovery_error = partial
+    run.status, run.plugin, run.error = RunStatus.SUCCESS, plugin, partial
+    log.info(
+        "discovery succeeded",
+        plugin=plugin,
+        neighbors=len(result.neighbors),
+        inventory=len(result.inventory),
+        health=device.health_status,
+        partial_error=partial,
+    )
+
+
+async def _store_health(
+    db: AsyncSession,
+    device: Device,
+    result: DiscoveryResult,
+    log: structlog.typing.FilteringBoundLogger,
+) -> None:
+    await db.execute(delete(HealthSensor).where(HealthSensor.device_id == device.id))
+    for sensor in result.health or ():
+        db.add(HealthSensor(device_id=device.id, **dataclasses.asdict(sensor)))
+    status = overall_status(result.health)
+    if status != device.health_status:
+        problems = [
+            f"{s.name}: {s.status}"
+            for s in result.health or ()
+            if s.status in ("warning", "critical")
+        ]
+        log.warning(
+            "device health changed",
+            previous=device.health_status,
+            current=status,
+            problems=problems,
+        )
+    device.health_status = status
+    device.health_checked_at = datetime.now(UTC)

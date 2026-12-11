@@ -15,12 +15,20 @@ export function formatDate(value: string | null): string {
 
 export function credentialSummary(c: {
   kind: string;
-  snmp_username: string | null;
+  username: string | null;
   auth_protocol: string | null;
   priv_protocol: string | null;
+  secret_fields?: string[];
 }): string {
   if (c.kind === "snmp-v2c") return "SNMP v2c";
+  if (c.kind === "ssh") {
+    const f = c.secret_fields ?? [];
+    const methods = [f.includes("private_key") && "key", f.includes("password") && "password"].filter(Boolean);
+    return [`SSH ${c.username ?? ""}`, methods.join(" + "), f.includes("enable_secret") && "enable"]
+      .filter(Boolean)
+      .join(" · ");
+  }
   const level = c.priv_protocol ? "authPriv" : c.auth_protocol ? "authNoPriv" : "noAuthNoPriv";
   const protos = [c.auth_protocol, c.priv_protocol].filter(Boolean).join("/");
-  return `SNMP v3 ${c.snmp_username ?? ""} · ${level}${protos ? ` (${protos})` : ""}`;
+  return `SNMP v3 ${c.username ?? ""} · ${level}${protos ? ` (${protos})` : ""}`;
 }

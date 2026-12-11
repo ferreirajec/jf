@@ -53,16 +53,51 @@ export interface Device {
   discovery_plugin: string | null;
   last_discovered_at: string | null;
   last_discovery_error: string | null;
+  ssh_credential_id: number | null;
+  ssh_port: number;
+  ssh_platform: string | null;
+  health_status: HealthStatus;
+  health_checked_at: string | null;
   created_at: string;
   updated_at: string;
 }
 
 export type DeviceCreate = Pick<Device, "hostname" | "management_ip" | "vendor" | "device_type"> &
-  Partial<Pick<Device, "model" | "site" | "rack" | "credential_id" | "snmp_port">>;
+  Partial<
+    Pick<
+      Device,
+      "model" | "site" | "rack" | "credential_id" | "snmp_port" | "ssh_credential_id" | "ssh_port" | "ssh_platform"
+    >
+  >;
 
 export type DeviceUpdate = Partial<DeviceCreate>;
 
-export type CredentialKind = "snmp-v2c" | "snmp-v3";
+export type HealthStatus = "ok" | "warning" | "critical" | "unknown";
+export const HEALTH_STATUSES: HealthStatus[] = ["critical", "warning", "ok", "unknown"];
+export type SensorStatus = HealthStatus | "not-present";
+
+export interface HealthSensor {
+  id: number;
+  kind: string;
+  name: string;
+  status: SensorStatus;
+  source: string;
+  value: number | null;
+  unit: string | null;
+  threshold_warning: number | null;
+  threshold_critical: number | null;
+  collected_at: string;
+}
+
+export interface DeviceHealth {
+  status: HealthStatus;
+  checked_at: string | null;
+  sensors: HealthSensor[];
+}
+
+export type HealthSummary = Record<HealthStatus, number>;
+
+export type CredentialKind = "snmp-v2c" | "snmp-v3" | "ssh";
 export const AUTH_PROTOCOLS = ["MD5", "SHA", "SHA224", "SHA256", "SHA384", "SHA512"] as const;
 export const PRIV_PROTOCOLS = ["DES", "3DES", "AES", "AES192", "AES256"] as const;
 export type AuthProtocol = (typeof AUTH_PROTOCOLS)[number];
@@ -73,10 +108,11 @@ export interface Credential {
   name: string;
   kind: CredentialKind;
   description: string | null;
-  snmp_username: string | null;
+  username: string | null;
   auth_protocol: AuthProtocol | null;
   priv_protocol: PrivProtocol | null;
   context_name: string | null;
+  secret_fields: string[];
   device_count: number;
   created_at: string;
   updated_at: string;
@@ -87,12 +123,16 @@ export interface CredentialCreate {
   kind: CredentialKind;
   description?: string;
   community?: string;
-  snmp_username?: string;
+  username?: string;
   auth_protocol?: AuthProtocol | null;
   auth_password?: string;
   priv_protocol?: PrivProtocol | null;
   priv_password?: string;
   context_name?: string;
+  password?: string;
+  private_key?: string;
+  passphrase?: string;
+  enable_secret?: string;
 }
 
 export type RunStatus = "pending" | "running" | "success" | "failed";

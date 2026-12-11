@@ -1,0 +1,35 @@
+System information
+  Model                    Description
+  ------------------------ ----------------------------------------------------
+  DCS-7050SX3-48YC8        48x25GbE SFP & 8x100GbE QSFP Switch
+
+  HW Version  Serial Number  Mfg Date    Epoch
+  ----------- -------------- ----------- --------
+  11.02       JPE21330622    2021-08-10  02.00
+
+System has 2 power supply slots
+  Slot Model                  Serial Number
+  ---- ---------------------- ----------------
+  1    PWR-500AC-F            EEWT2140411
+  2    PWR-500AC-F            EEWT2140412
+
+System has 4 fan modules
+  Module  Number of Fans  Model             Serial Number
+  ------- --------------- ----------------- ----------------
+  1       1               FAN-7002-F        N/A
+  2       1               FAN-7002-F        N/A
+  3       1               FAN-7002-F        N/A
+  4       1               FAN-7002-F        N/A
+
+System has 57 ports
+  Type             Count
+  ---------------- ----
+  Management       1
+  Switched         56
+
+System has 56 transceiver slots
+  Port Manufacturer     Model            Serial Number    Rev
+  ---- ---------------- ---------------- ---------------- ----
+  49   Arista Networks  QSFP-100G-SR4    XKS2120711A      0010
+  50   Arista Networks  QSFP-100G-SR4    XKS2120711B      0010
+

@@ -12,11 +12,21 @@ describe("formatUptime", () => {
 
 describe("credentialSummary", () => {
   it("describes v2c and the v3 security level", () => {
-    const base = { snmp_username: null, auth_protocol: null, priv_protocol: null };
+    const base = { username: null, auth_protocol: null, priv_protocol: null };
     expect(credentialSummary({ ...base, kind: "snmp-v2c" })).toBe("SNMP v2c");
     expect(
-      credentialSummary({ kind: "snmp-v3", snmp_username: "u", auth_protocol: "SHA", priv_protocol: "AES" }),
+      credentialSummary({ kind: "snmp-v3", username: "u", auth_protocol: "SHA", priv_protocol: "AES" }),
     ).toBe("SNMP v3 u · authPriv (SHA/AES)");
-    expect(credentialSummary({ ...base, kind: "snmp-v3", snmp_username: "u" })).toBe("SNMP v3 u · noAuthNoPriv");
+    expect(credentialSummary({ ...base, kind: "snmp-v3", username: "u" })).toBe("SNMP v3 u · noAuthNoPriv");
+  });
+});
+
+describe("credentialSummary for SSH", () => {
+  it("lists the login methods", () => {
+    const base = { kind: "ssh", username: "netops", auth_protocol: null, priv_protocol: null };
+    expect(credentialSummary({ ...base, secret_fields: ["password"] })).toBe("SSH netops · password");
+    expect(credentialSummary({ ...base, secret_fields: ["enable_secret", "password", "private_key"] })).toBe(
+      "SSH netops · key + password · enable",
+    );
   });
 });

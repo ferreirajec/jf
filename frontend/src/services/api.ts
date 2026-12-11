@@ -9,8 +9,11 @@ import type {
   Device,
   DeviceCreate,
   DeviceFirmware,
+  DeviceHealth,
   DeviceUpdate,
   DiscoveryRun,
+  HealthStatus,
+  HealthSummary,
   InventoryItem,
   Neighbor,
   Page,
@@ -84,9 +87,10 @@ export const api = {
       body: new URLSearchParams({ username, password }),
     }),
   me: () => request<User>("/auth/me"),
-  listDevices: (params: { search?: string } = {}) => {
+  listDevices: (params: { search?: string; health?: HealthStatus } = {}) => {
     const qs = new URLSearchParams();
     if (params.search) qs.set("search", params.search);
+    if (params.health) qs.set("health", params.health);
     return request<Page<Device>>(`/devices?${qs}`);
   },
   createDevice: (body: DeviceCreate) =>
@@ -99,6 +103,9 @@ export const api = {
   discoverAll: () => request<{ queued: number }>("/devices/discover-all", { method: "POST" }),
   discoveryRuns: (id: number) => request<DiscoveryRun[]>(`/devices/${id}/discovery-runs`),
   neighbors: (id: number) => request<Neighbor[]>(`/devices/${id}/neighbors`),
+  deviceHealth: (id: number) => request<DeviceHealth>(`/devices/${id}/health`),
+  healthSummary: () => request<HealthSummary>("/devices/health-summary"),
+  sshPlatforms: () => request<string[]>("/devices/ssh-platforms"),
 
   listCredentials: () => request<Credential[]>("/credentials"),
   createCredential: (body: CredentialCreate) =>
