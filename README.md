@@ -3,9 +3,9 @@
 Plataforma de gestão de infraestrutura de datacenter: descoberta e inventário de equipamentos,
 topologia, orquestração de firmware, provisionamento de storage e compliance.
 
-Estado atual: **fase 2**. Inclui autenticação com JWT e RBAC, inventário de dispositivos (CRUD),
-health checks, migrações Alembic e logs estruturados em JSON com `request_id`. O frontend React
-faz login e gestão de dispositivos.
+Estado atual: **fase 3**. Inclui autenticação com JWT e RBAC, inventário de dispositivos,
+**descoberta automática por SNMP v2c e v3** (sistema, hardware e vizinhos LLDP) com um sistema de
+plugins por fabricante, tarefas em segundo plano (Celery), migrações Alembic e logs JSON.
 
 ## Como testar
 
@@ -17,9 +17,9 @@ Cada pull request corre automaticamente três jobs no separador **Checks** do PR
 
 | Job | O que verifica |
 |---|---|
-| `backend` | lint, testes em SQLite e os mesmos testes em Postgres 16 |
+| `backend` | lint, testes em SQLite e em Postgres 16, incluindo descoberta SNMP v2c e v3 contra um agente simulado |
 | `frontend` | TypeScript, testes Vitest e build |
-| `docker compose smoke test` | constrói as imagens, levanta a stack completa e faz login, cria, lista e apaga um dispositivo através do nginx |
+| `docker compose smoke test` | constrói as imagens, levanta a stack completa e, através do nginx, faz login, gere um dispositivo e corre uma descoberta SNMP real pelo worker contra o simulador |
 
 Se um job falhar, abra-o para ver o passo e os logs (o job de compose mostra os logs de todos os
 contentores no fim).
@@ -64,6 +64,65 @@ make frontend-dev       # http://localhost:5173, com proxy de /api para o backen
 make test               # testes do backend e do frontend
 ```
 
+## Descoberta SNMP
+
+1. Em **Credentials**, crie uma credencial:
+   - **SNMP v2c:** a community.
+   - **SNMP v3:** utilizador e nível de segurança (`authPriv` recomendado), com protocolo e
+     password de autenticação (MD5, SHA, SHA224–512) e de encriptação (DES, 3DES, AES,
+     AES192, AES256). O "context name" fica normalmente vazio.
+
+   Communities e passwords são guardadas cifradas e nunca voltam a ser mostradas.
+2. Em **Devices**, adicione o equipamento com o IP de gestão e escolha a credencial (ou
+   atribua-a na página do equipamento).
+3. Clique em **Discover** (lista) ou **Discover now** (página do equipamento).
+
+A descoberta preenche fabricante, modelo, número de série, firmware, nome e localização SNMP,
+uptime e os vizinhos LLDP. Vizinhos que já existem no inventário ficam ligados. Os equipamentos
+com credencial são redescobertos automaticamente a cada `DISCOVERY_INTERVAL_MINUTES` (60 por
+omissão; 0 desliga).
+
+| Plugin | Fabricante | Detalhe |
+|---|---|---|
+| `generic_snmp` | qualquer | SNMPv2-MIB, ENTITY-MIB, LLDP-MIB |
+| `cisco` | Cisco | firmware de IOS, IOS-XE e NX-OS |
+| `arista` | Arista | firmware de EOS |
+| `juniper` | Juniper | firmware de Junos |
+| `fortinet` | Fortinet | firmware via FORTINET-FORTIGATE-MIB, tipo firewall |
+| `brocade` | Brocade | firmware via SW-MIB, tipo san-switch |
+| `netapp` | NetApp | firmware de ONTAP, tipo storage |
+
+### Testar com um equipamento real
+
+- O servidor onde corre o `docker compose` tem de chegar aos equipamentos em **UDP 161**: é o
+  contentor `worker` que faz os pedidos SNMP.
+- No equipamento, o SNMP tem de estar ativo e a permitir o IP do servidor (ACL ou lista de
+  managers). Para confirmar fora da aplicação, a partir do servidor:
+
+  ```bash
+  sudo apt install -y snmp
+  snmpget -v2c -c COMMUNITY IP_DO_EQUIPAMENTO 1.3.6.1.2.1.1.5.0
+  snmpget -v3 -l authPriv -u UTILIZADOR -a SHA -A PASS_AUTH -x AES -X PASS_PRIV IP_DO_EQUIPAMENTO 1.3.6.1.2.1.1.5.0
+  ```
+
+- Se a descoberta falhar, a página do equipamento mostra o erro: `No SNMP response received
+  before timeout` (sem resposta: rede, ACL ou community errada), `Wrong SNMP PDU digest`
+  (password de autenticação errada), `Unknown USM user` (utilizador v3 errado).
+- Logs do worker: `docker compose logs -f worker`.
+
+### Sem equipamentos: simulador
+
+Os testes usam um switch Cisco simulado (`backend/tests/snmpdata/cisco-switch.snmprec`). Para o
+usar à mão, com o stack a correr:
+
+```bash
+pip install snmpsim
+snmpsim-command-responder --data-dir=backend/tests/snmpdata --agent-udpv4-endpoint=0.0.0.0:1161
+```
+
+Depois crie uma credencial v2c com community `cisco-switch` e um equipamento com o IP do servidor
+(visto do contentor, normalmente `172.17.0.1` ou o gateway da rede do compose) e porta SNMP 1161.
+
 ## Migrações (Alembic)
 
 O esquema da base de dados é gerido por migrações em `backend/alembic/versions`. No Docker são
@@ -89,7 +148,10 @@ correlacionar pedidos entre serviços. `LOG_FORMAT=console` dá uma saída legí
 ## Estrutura
 
 ```
-backend/    FastAPI, SQLAlchemy 2 (async), Alembic, structlog, testes pytest
+backend/    FastAPI, SQLAlchemy 2 (async), Alembic, structlog, Celery, pysnmp, testes pytest
+  app/plugins/     sistema de plugins e plugins por fabricante
+  app/discovery/   cliente SNMP e serviço de descoberta
+  app/workers/     tarefas Celery (descoberta e redescoberta periódica)
 frontend/   React 18, TypeScript, Vite, Tailwind, TanStack Query, Zustand
 scripts/    smoke-test.sh
 .github/    CI (lint, testes SQLite e Postgres, build, smoke test com docker compose)
@@ -105,14 +167,19 @@ scripts/    smoke-test.sh
 | POST | `/api/v1/auth/users` | admin |
 | GET | `/api/v1/devices` | autenticado (filtros: `search`, `vendor`, `device_type`, `status`) |
 | POST/PATCH/DELETE | `/api/v1/devices[/{id}]` | admin, operator, network-engineer, storage-engineer |
+| POST | `/api/v1/devices/{id}/discover`, `/devices/discover-all` | admin, operator, engineers, automation |
+| GET | `/api/v1/devices/{id}/neighbors`, `/devices/{id}/discovery-runs` | autenticado |
+| GET | `/api/v1/credentials` | autenticado (sem segredos) |
+| POST/PATCH/DELETE | `/api/v1/credentials[/{id}]` | admin, operator, network-engineer, storage-engineer |
+| GET | `/api/v1/plugins` | autenticado |
 | GET | `/api/v1/health`, `/health/live`, `/health/ready` | público |
 
 ## Roadmap
 
 1. ~~Esqueleto: auth, RBAC, dispositivos, health~~
 2. ~~Migrações Alembic e logging estruturado~~
-3. Framework de plugins e descoberta (SNMP/SSH/API) com Celery
-4. Inventário físico e firmware
+3. ~~Framework de plugins e descoberta SNMP (v2c e v3) com Celery~~
+4. Inventário físico detalhado (módulos, PSUs, transceivers), firmware e descoberta por SSH/API
 5. Topologia (LLDP/CDP, React Flow)
 6. Orquestração de jobs e upgrades de firmware com aprovações
 7. Provisionamento de storage

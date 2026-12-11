@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import enum
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, ClassVar
+
+if TYPE_CHECKING:
+    from app.discovery.snmp import SnmpClient
+
+
+class PluginCategory(enum.StrEnum):
+    NETWORK = "network"
+    STORAGE = "storage"
+    COMPUTE = "compute"
+    GENERIC = "generic"
+
+
+class PluginCapability(enum.StrEnum):
+    DISCOVER_DEVICES = "discover_devices"
+    DISCOVER_NEIGHBORS = "discover_neighbors"
+    COLLECT_INVENTORY = "collect_inventory"
+    UPGRADE_FIRMWARE = "upgrade_firmware"
+
+
+@dataclass(frozen=True)
+class PluginMetadata:
+    name: str
+    version: str
+    vendor: str
+    category: PluginCategory
+    capabilities: tuple[PluginCapability, ...]
+    description: str = ""
+
+
+@dataclass
+class NeighborInfo:
+    local_port: str | None
+    remote_system_name: str | None
+    remote_port: str | None
+    remote_port_description: str | None = None
+    remote_chassis_id: str | None = None
+    remote_management_ip: str | None = None
+    remote_system_description: str | None = None
+
+
+@dataclass
+class DiscoveryResult:
+    sys_name: str | None = None
+    sys_description: str | None = None
+    sys_object_id: str | None = None
+    sys_location: str | None = None
+    uptime_seconds: int | None = None
+    vendor: str | None = None
+    model: str | None = None
+    serial_number: str | None = None
+    firmware_version: str | None = None
+    device_type: str | None = None
+    neighbors: list[NeighborInfo] = field(default_factory=list)
+
+
+class SnmpDiscoveryPlugin:
+    """Base class for plugins that discover devices over SNMP.
+
+    Subclasses list the IANA enterprise numbers they handle in ``enterprise_ids``; the
+    registry picks the matching vendor plugin, falling back to the generic one.
+    """
+
+    metadata: ClassVar[PluginMetadata]
+    enterprise_ids: ClassVar[tuple[int, ...]] = ()
+
+    def matches(self, sys_object_id: str | None, sys_description: str | None) -> bool:
+        enterprise = enterprise_number(sys_object_id)
+        return enterprise is not None and enterprise in self.enterprise_ids
+
+    async def discover(self, client: SnmpClient) -> DiscoveryResult:
+        raise NotImplementedError
+
+
+ENTERPRISES_PREFIX = "1.3.6.1.4.1."
+
+
+def enterprise_number(sys_object_id: str | None) -> int | None:
+    if not sys_object_id or not sys_object_id.startswith(ENTERPRISES_PREFIX):
+        return None
+    try:
+        return int(sys_object_id[len(ENTERPRISES_PREFIX) :].split(".")[0])
+    except ValueError:
+        return None

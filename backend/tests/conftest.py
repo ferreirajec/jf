@@ -6,6 +6,8 @@ os.environ["SECRET_KEY"] = "test-secret-key-that-is-long-enough-123"
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL", "sqlite+aiosqlite:///./test.db")
 os.environ["FIRST_ADMIN_PASSWORD"] = "admin-password-123"
 os.environ["LOG_FORMAT"] = "console"
+os.environ["SNMP_TIMEOUT_SECONDS"] = "1"
+os.environ["SNMP_RETRIES"] = "0"
 
 import pytest  # noqa: E402
 from alembic.config import Config  # noqa: E402
@@ -36,8 +38,8 @@ def migrated_db():
 @pytest.fixture(autouse=True)
 async def clean_tables():
     async with engine.begin() as conn:
-        await conn.execute(text("DELETE FROM devices"))
-        await conn.execute(text("DELETE FROM users"))
+        for table in ("device_neighbors", "discovery_runs", "devices", "credentials", "users"):
+            await conn.execute(text(f"DELETE FROM {table}"))
     await seed_admin()
     yield
 
@@ -57,3 +59,80 @@ async def login(client: AsyncClient, username: str, password: str) -> dict[str, 
 @pytest.fixture
 async def admin_headers(client):
     return await login(client, "admin", "admin-password-123")
+
+
+# --- SNMP simulator -------------------------------------------------------------------
+
+import shutil  # noqa: E402
+import socket  # noqa: E402
+import subprocess  # noqa: E402
+import sys  # noqa: E402
+import tempfile  # noqa: E402
+import time  # noqa: E402
+
+SNMP_DATA = Path(__file__).resolve().parent / "snmpdata"
+SNMP_V3 = {
+    "username": "dcmuser",
+    "auth_protocol": "SHA",
+    "auth_password": "authpass123",
+    "priv_protocol": "AES",
+    "priv_password": "privpass123",
+}
+
+
+def _free_udp_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture(scope="session")
+def snmp_agent():
+    """Start snmpsim with the simulated switch, for SNMP v2c and v3. Yields the UDP port."""
+    responder = shutil.which("snmpsim-command-responder") or str(
+        Path(sys.executable).parent / "snmpsim-command-responder"
+    )
+    if not Path(responder).exists():
+        pytest.skip("snmpsim is not installed")
+    port = _free_udp_port()
+    cache = tempfile.mkdtemp(prefix="snmpsim-")
+    cmd = [
+        responder,
+        f"--data-dir={SNMP_DATA}",
+        f"--cache-dir={cache}",
+        f"--agent-udpv4-endpoint=127.0.0.1:{port}",
+        f"--v3-user={SNMP_V3['username']}",
+        f"--v3-auth-key={SNMP_V3['auth_password']}",
+        f"--v3-auth-proto={SNMP_V3['auth_protocol']}",
+        f"--v3-priv-key={SNMP_V3['priv_password']}",
+        f"--v3-priv-proto={SNMP_V3['priv_protocol']}",
+    ]
+    if os.geteuid() == 0:  # snmpsim refuses to run as root
+        os.chmod(cache, 0o777)
+        cmd += ["--process-user=nobody", "--process-group=nogroup"]
+    # Log to a file: snmpsim logs every request, and an unread pipe would fill up and
+    # block it.
+    log_path = Path(cache) / "snmpsim.log"
+    log = open(log_path, "w")  # noqa: SIM115
+    proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT)
+    deadline = time.monotonic() + 20
+    while "Listening at" not in log_path.read_text():
+        if proc.poll() is not None or time.monotonic() > deadline:
+            proc.kill()
+            pytest.fail("snmpsim did not start:\n" + log_path.read_text())
+        time.sleep(0.2)
+    yield port
+    proc.terminate()
+    proc.wait(timeout=10)
+    log.close()
+    shutil.rmtree(cache, ignore_errors=True)
+
+
+@pytest.fixture
+def queued_runs(monkeypatch):
+    """Capture discovery runs instead of sending them to Celery."""
+    from app.discovery import queue
+
+    runs: list[int] = []
+    monkeypatch.setattr(queue, "enqueue_discovery", runs.append)
+    return runs

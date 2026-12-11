@@ -16,6 +16,8 @@ class DeviceBase(BaseModel):
     serial_number: str | None = None
     site: str | None = None
     rack: str | None = None
+    credential_id: int | None = None
+    snmp_port: int = Field(default=161, ge=1, le=65535)
 
     @field_serializer("management_ip")
     def _ip(self, ip: IPv4Address | IPv6Address) -> str:
@@ -37,6 +39,8 @@ class DeviceUpdate(BaseModel):
     serial_number: str | None = None
     site: str | None = None
     rack: str | None = None
+    credential_id: int | None = None
+    snmp_port: int | None = Field(default=None, ge=1, le=65535)
 
 
 class DeviceOut(DeviceBase):
@@ -44,6 +48,14 @@ class DeviceOut(DeviceBase):
 
     id: int
     status: DeviceStatus
+    sys_name: str | None
+    sys_description: str | None
+    sys_object_id: str | None
+    sys_location: str | None
+    uptime_seconds: int | None
+    discovery_plugin: str | None
+    last_discovered_at: datetime | None
+    last_discovery_error: str | None
     created_at: datetime
     updated_at: datetime
 

@@ -1,5 +1,7 @@
 #!/bin/sh
 set -e
-# Bring the schema up to date before starting the API.
-alembic upgrade head
+# Only the API container migrates the schema (RUN_MIGRATIONS=1); workers just wait for it.
+if [ "${RUN_MIGRATIONS:-0}" = "1" ]; then
+  alembic upgrade head
+fi
 exec "$@"

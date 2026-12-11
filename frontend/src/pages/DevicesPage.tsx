@@ -1,11 +1,30 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useState } from "react";
+import { Link } from "react-router-dom";
 import { StatusBadge } from "../components/StatusBadge";
+import { useDiscovery } from "../hooks/useDiscovery";
 import { api } from "../services/api";
-import type { DeviceCreate, DeviceType } from "../types/api";
+import type { Device, DeviceCreate, DeviceType } from "../types/api";
 
 const DEVICE_TYPES: DeviceType[] = ["switch", "router", "firewall", "san-switch", "storage", "server", "other"];
-const EMPTY: DeviceCreate = { hostname: "", management_ip: "", vendor: "", device_type: "switch" };
+const EMPTY: DeviceCreate = { hostname: "", management_ip: "", vendor: "", device_type: "switch", snmp_port: 161 };
+
+function DiscoverButton({ device }: { device: Device }) {
+  const { discover, busy, latest } = useDiscovery(device.id);
+  if (device.credential_id == null) {
+    return <span className="text-xs text-slate-400" title="Assign a credential on the device page">no credential</span>;
+  }
+  return (
+    <button
+      onClick={() => discover.mutate()}
+      disabled={busy}
+      title={discover.error?.message ?? (latest?.status === "failed" ? latest.error ?? undefined : undefined)}
+      className="text-sky-700 hover:underline disabled:text-slate-400 disabled:no-underline"
+    >
+      {busy ? "Discovering…" : "Discover"}
+    </button>
+  );
+}
 
 export function DevicesPage() {
   const qc = useQueryClient();
@@ -14,6 +33,7 @@ export function DevicesPage() {
   const [showForm, setShowForm] = useState(false);
 
   const devices = useQuery({ queryKey: ["devices", search], queryFn: () => api.listDevices({ search }) });
+  const credentials = useQuery({ queryKey: ["credentials"], queryFn: api.listCredentials });
 
   const create = useMutation({
     mutationFn: api.createDevice,
@@ -21,11 +41,16 @@ export function DevicesPage() {
       setForm(EMPTY);
       setShowForm(false);
       qc.invalidateQueries({ queryKey: ["devices"] });
+      qc.invalidateQueries({ queryKey: ["credentials"] });
     },
   });
   const remove = useMutation({
     mutationFn: api.deleteDevice,
     onSuccess: () => qc.invalidateQueries({ queryKey: ["devices"] }),
+  });
+  const discoverAll = useMutation({
+    mutationFn: api.discoverAll,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["runs"] }),
   });
 
   function onSubmit(e: FormEvent) {
@@ -33,12 +58,12 @@ export function DevicesPage() {
     create.mutate(form);
   }
 
-  const field = (key: keyof DeviceCreate, label: string, required = false) => (
+  const field = (key: "hostname" | "management_ip" | "vendor" | "model" | "site", label: string, required = false) => (
     <label className="text-sm">
       {label}
       <input
         className="mt-1 w-full rounded border px-2 py-1"
-        value={(form[key] as string | undefined) ?? ""}
+        value={form[key] ?? ""}
         onChange={(e) => setForm({ ...form, [key]: e.target.value })}
         required={required}
       />
@@ -51,13 +76,20 @@ export function DevicesPage() {
         <h1 className="text-xl font-semibold">
           Devices {devices.data && <span className="text-slate-500">({devices.data.total})</span>}
         </h1>
-        <div className="flex gap-2">
+        <div className="flex items-center gap-2">
           <input
-            placeholder="Search hostname or IP"
-            className="rounded border px-2 py-1 text-sm"
+            placeholder="Search hostname, IP or SNMP name"
+            className="w-64 rounded border px-2 py-1 text-sm"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
+          <button
+            onClick={() => discoverAll.mutate()}
+            disabled={discoverAll.isPending}
+            className="rounded border border-slate-900 px-3 py-1 text-sm hover:bg-slate-100 disabled:opacity-50"
+          >
+            Discover all
+          </button>
           <button
             onClick={() => setShowForm((v) => !v)}
             className="rounded bg-slate-900 px-3 py-1 text-sm text-white hover:bg-slate-700"
@@ -66,9 +98,13 @@ export function DevicesPage() {
           </button>
         </div>
       </div>
+      {discoverAll.data && (
+        <p className="text-sm text-slate-600">Discovery queued for {discoverAll.data.queued} device(s).</p>
+      )}
+      {discoverAll.error && <p role="alert" className="text-sm text-red-600">{discoverAll.error.message}</p>}
 
       {showForm && (
-        <form onSubmit={onSubmit} className="grid grid-cols-3 gap-3 rounded-lg bg-white p-4 shadow">
+        <form onSubmit={onSubmit} className="grid grid-cols-4 gap-3 rounded-lg bg-white p-4 shadow">
           {field("hostname", "Hostname", true)}
           {field("management_ip", "Management IP", true)}
           {field("vendor", "Vendor", true)}
@@ -86,7 +122,31 @@ export function DevicesPage() {
           </label>
           {field("model", "Model")}
           {field("site", "Site")}
-          <div className="col-span-3 flex items-center justify-end gap-3">
+          <label className="text-sm">
+            SNMP credential
+            <select
+              className="mt-1 w-full rounded border px-2 py-1"
+              value={form.credential_id ?? ""}
+              onChange={(e) => setForm({ ...form, credential_id: e.target.value ? Number(e.target.value) : null })}
+            >
+              <option value="">— none —</option>
+              {credentials.data?.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-sm">
+            SNMP port
+            <input
+              type="number"
+              min={1}
+              max={65535}
+              className="mt-1 w-full rounded border px-2 py-1"
+              value={form.snmp_port ?? 161}
+              onChange={(e) => setForm({ ...form, snmp_port: Number(e.target.value) })}
+            />
+          </label>
+          <div className="col-span-4 flex items-center justify-end gap-3">
             {create.error && <p role="alert" className="text-sm text-red-600">{create.error.message}</p>}
             <button
               disabled={create.isPending}
@@ -104,21 +164,23 @@ export function DevicesPage() {
       <table className="w-full overflow-hidden rounded-lg bg-white text-sm shadow">
         <thead className="bg-slate-100 text-left">
           <tr>
-            {["Hostname", "IP", "Vendor", "Model", "Type", "Status", "Firmware", "Site", ""].map((h) => (
-              <th key={h} className="px-3 py-2 font-medium">{h}</th>
+            {["Hostname", "IP", "Vendor", "Model", "Type", "Status", "Firmware", "Site", "", ""].map((h, i) => (
+              <th key={i} className="px-3 py-2 font-medium">{h}</th>
             ))}
           </tr>
         </thead>
         <tbody>
           {devices.isLoading && (
-            <tr><td colSpan={9} className="px-3 py-6 text-center text-slate-500">Loading…</td></tr>
+            <tr><td colSpan={10} className="px-3 py-6 text-center text-slate-500">Loading…</td></tr>
           )}
           {devices.data?.items.length === 0 && (
-            <tr><td colSpan={9} className="px-3 py-6 text-center text-slate-500">No devices yet.</td></tr>
+            <tr><td colSpan={10} className="px-3 py-6 text-center text-slate-500">No devices yet.</td></tr>
           )}
           {devices.data?.items.map((d) => (
             <tr key={d.id} className="border-t">
-              <td className="px-3 py-2 font-medium">{d.hostname}</td>
+              <td className="px-3 py-2 font-medium">
+                <Link to={`/devices/${d.id}`} className="text-sky-700 hover:underline">{d.hostname}</Link>
+              </td>
               <td className="px-3 py-2 font-mono">{d.management_ip}</td>
               <td className="px-3 py-2">{d.vendor}</td>
               <td className="px-3 py-2">{d.model ?? "—"}</td>
@@ -126,6 +188,7 @@ export function DevicesPage() {
               <td className="px-3 py-2"><StatusBadge status={d.status} /></td>
               <td className="px-3 py-2">{d.firmware_version ?? "—"}</td>
               <td className="px-3 py-2">{d.site ?? "—"}</td>
+              <td className="px-3 py-2"><DiscoverButton device={d} /></td>
               <td className="px-3 py-2 text-right">
                 <button
                   onClick={() => confirm(`Delete ${d.hostname}?`) && remove.mutate(d.id)}

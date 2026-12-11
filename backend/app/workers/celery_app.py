@@ -1,0 +1,29 @@
+from celery import Celery
+from celery.signals import setup_logging
+
+from app.core.config import get_settings
+from app.core.logging import configure_logging
+
+settings = get_settings()
+
+celery_app = Celery("dcm", broker=settings.redis_url, include=["app.workers.tasks"])
+celery_app.conf.update(
+    task_acks_late=True,  # a run interrupted by a worker restart is retried
+    worker_prefetch_multiplier=1,
+    task_time_limit=300,
+    broker_connection_retry_on_startup=True,
+    timezone="UTC",
+)
+
+if settings.discovery_interval_minutes > 0:
+    celery_app.conf.beat_schedule = {
+        "rediscover-devices": {
+            "task": "dcm.discover_stale_devices",
+            "schedule": 60.0,  # checks every minute which devices are due
+        }
+    }
+
+
+@setup_logging.connect
+def _logging(**_: object) -> None:
+    configure_logging()

@@ -23,6 +23,16 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     log_format: Literal["json", "console"] = "json"
 
+    # Key for encrypting stored device credentials (Fernet, 32 url-safe base64 bytes).
+    # When unset it is derived from SECRET_KEY, so changing SECRET_KEY then makes
+    # stored credentials unreadable.
+    encryption_key: str | None = None
+
+    # Discovery
+    discovery_interval_minutes: int = 60  # 0 disables periodic rediscovery
+    snmp_timeout_seconds: float = 3
+    snmp_retries: int = 1
+
     # Initial admin, created on startup when no user exists yet.
     first_admin_username: str = "admin"
     first_admin_password: str | None = None
