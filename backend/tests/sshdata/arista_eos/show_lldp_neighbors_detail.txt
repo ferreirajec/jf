@@ -1,0 +1,22 @@
+Interface Ethernet49/1 detected 1 LLDP neighbors:
+
+  Neighbor 001c.7300.aa01/"Ethernet1/1", age 13 seconds
+  Discovered 3 days, 4:01:11 ago; Last changed 3 days, 4:01:11 ago
+  - Chassis ID type: MAC address (4)
+    Chassis ID     : 001c.7300.aa01
+  - Port ID type: Interface name (5)
+    Port ID     : "Ethernet1/1"
+  - Time To Live: 120 seconds
+  - Port Description: "to lab-leaf-02"
+  - System Name: "core-sw-01"
+  - System Description: "Arista Networks EOS version 4.30.1F running on an Arista Networks DCS-7280SR-48C6"
+  - System Capabilities : Bridge, Router
+    Enabled Capabilities: Bridge, Router
+  - Management Address Subtype: IPv4
+    Management Address        : 10.0.0.2
+    Interface Number Subtype  : ifIndex (2)
+    Interface Number          : 999999
+    OID String                : 
+
+Interface Ethernet50/1 detected 0 LLDP neighbors:
+

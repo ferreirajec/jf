@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
 import structlog
 from fastapi import APIRouter, HTTPException, Query, Response, status
@@ -7,11 +7,28 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import CurrentUser, DbSession, require_roles
 from app.discovery import queue
-from app.models import Credential, Device, DeviceNeighbor, DeviceStatus, DeviceType, DiscoveryRun
+from app.discovery.ssh import supported_platforms
+from app.models import (
+    Credential,
+    CredentialKind,
+    Device,
+    DeviceNeighbor,
+    DeviceStatus,
+    DeviceType,
+    DiscoveryRun,
+    HealthSensor,
+)
 from app.models.discovery import RunStatus
 from app.models.user import Role, User
 from app.schemas.device import DeviceCreate, DeviceOut, DevicePage, DeviceUpdate
-from app.schemas.discovery import DiscoverAllOut, DiscoveryRunOut, NeighborOut
+from app.schemas.discovery import (
+    DeviceHealthOut,
+    DiscoverAllOut,
+    DiscoveryRunOut,
+    HealthSensorOut,
+    HealthSummaryOut,
+    NeighborOut,
+)
 
 router = APIRouter(prefix="/devices", tags=["devices"])
 logger = structlog.get_logger("dcm.api")
@@ -29,9 +46,30 @@ async def _get_or_404(db: DbSession, device_id: int) -> Device:
     return device
 
 
-async def _check_credential(db: DbSession, credential_id: int | None) -> None:
-    if credential_id is not None and await db.get(Credential, credential_id) is None:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Credential does not exist")
+async def _check_credentials(db: DbSession, data: dict) -> None:
+    """The SNMP credential must be an SNMP one, the SSH credential an SSH one."""
+    for field, want_ssh in (("credential_id", False), ("ssh_credential_id", True)):
+        credential_id = data.get(field)
+        if credential_id is None:
+            continue
+        credential = await db.get(Credential, credential_id)
+        if credential is None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Credential does not exist")
+        if (credential.kind == CredentialKind.SSH) != want_ssh:
+            expected = "an SSH" if want_ssh else "an SNMP"
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, f"{field} must be {expected} credential"
+            )
+    platform = data.get("ssh_platform")
+    if platform and platform not in supported_platforms():
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"Unsupported SSH platform; use one of {', '.join(supported_platforms())}",
+        )
+
+
+def has_credentials():
+    return or_(Device.credential_id.is_not(None), Device.ssh_credential_id.is_not(None))
 
 
 async def _commit(db: DbSession) -> None:
@@ -81,6 +119,7 @@ async def list_devices(
     vendor: str | None = None,
     device_type: DeviceType | None = None,
     device_status: Annotated[DeviceStatus | None, Query(alias="status")] = None,
+    health: Literal["ok", "warning", "critical", "unknown"] | None = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> DevicePage:
@@ -100,6 +139,8 @@ async def list_devices(
         query = query.where(Device.device_type == device_type)
     if device_status:
         query = query.where(Device.status == device_status)
+    if health:
+        query = query.where(Device.health_status == health)
 
     total = await db.scalar(select(func.count()).select_from(query.subquery()))
     rows = await db.scalars(query.order_by(Device.hostname).limit(limit).offset(offset))
@@ -110,8 +151,8 @@ async def list_devices(
     "", response_model=DeviceOut, status_code=status.HTTP_201_CREATED, dependencies=[can_write]
 )
 async def create_device(db: DbSession, body: DeviceCreate) -> Device:
-    await _check_credential(db, body.credential_id)
     data = body.model_dump()
+    await _check_credentials(db, data)
     data["management_ip"] = str(body.management_ip)
     device = Device(**data)
     db.add(device)
@@ -120,9 +161,23 @@ async def create_device(db: DbSession, body: DeviceCreate) -> Device:
     return device
 
 
+@router.get("/health-summary", response_model=HealthSummaryOut)
+async def health_summary(db: DbSession, _: CurrentUser) -> HealthSummaryOut:
+    rows = await db.execute(
+        select(Device.health_status, func.count()).group_by(Device.health_status)
+    )
+    counts = {"ok": 0, "warning": 0, "critical": 0, "unknown": 0} | dict(rows.all())
+    return HealthSummaryOut(**counts)
+
+
+@router.get("/ssh-platforms", response_model=list[str])
+async def ssh_platforms(_: CurrentUser) -> list[str]:
+    return supported_platforms()
+
+
 @router.post("/discover-all", response_model=DiscoverAllOut, status_code=status.HTTP_202_ACCEPTED)
 async def discover_all(db: DbSession, user: CurrentUser, _=can_discover) -> DiscoverAllOut:
-    devices = await db.scalars(select(Device).where(Device.credential_id.is_not(None)))
+    devices = await db.scalars(select(Device).where(has_credentials()))
     queued = 0
     for device in devices.all():
         await queue_discovery(db, device, "manual", user)
@@ -139,12 +194,11 @@ async def get_device(db: DbSession, _: CurrentUser, device_id: int) -> Device:
 async def update_device(db: DbSession, device_id: int, body: DeviceUpdate) -> Device:
     device = await _get_or_404(db, device_id)
     data = body.model_dump(exclude_unset=True)
-    if "credential_id" in data:
-        await _check_credential(db, data["credential_id"])
+    await _check_credentials(db, data)
     for field, value in data.items():
         if field == "management_ip" and value is not None:
             value = str(value)
-        if field == "snmp_port" and value is None:
+        if field in ("snmp_port", "ssh_port") and value is None:
             continue
         setattr(device, field, value)
     await _commit(db)
@@ -169,9 +223,9 @@ async def discover_device(
     db: DbSession, user: CurrentUser, device_id: int, _=can_discover
 ) -> DiscoveryRun:
     device = await _get_or_404(db, device_id)
-    if device.credential_id is None:
+    if device.credential_id is None and device.ssh_credential_id is None:
         raise HTTPException(
-            status.HTTP_400_BAD_REQUEST, "Assign an SNMP credential to the device first"
+            status.HTTP_400_BAD_REQUEST, "Assign an SNMP or SSH credential to the device first"
         )
     return await queue_discovery(db, device, "manual", user)
 
@@ -202,3 +256,19 @@ async def list_neighbors(db: DbSession, _: CurrentUser, device_id: int) -> list[
         .order_by(DeviceNeighbor.local_port)
     )
     return list(rows)
+
+
+# Worst first, then by kind and name.
+_STATUS_ORDER = {"critical": 0, "warning": 1, "unknown": 2, "not-present": 3, "ok": 4}
+
+
+@router.get("/{device_id}/health", response_model=DeviceHealthOut)
+async def device_health(db: DbSession, _: CurrentUser, device_id: int) -> DeviceHealthOut:
+    device = await _get_or_404(db, device_id)
+    rows = await db.scalars(select(HealthSensor).where(HealthSensor.device_id == device_id))
+    sensors = sorted(rows, key=lambda s: (_STATUS_ORDER.get(s.status, 9), s.kind, s.name))
+    return DeviceHealthOut(
+        status=device.health_status,
+        checked_at=device.health_checked_at,
+        sensors=[HealthSensorOut.model_validate(s) for s in sensors],
+    )

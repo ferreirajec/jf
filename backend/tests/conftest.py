@@ -39,6 +39,7 @@ def migrated_db():
 async def clean_tables():
     async with engine.begin() as conn:
         for table in (
+            "health_sensors",
             "firmware_changes",
             "inventory_items",
             "firmware_baselines",
@@ -145,3 +146,26 @@ def queued_runs(monkeypatch):
     runs: list[int] = []
     monkeypatch.setattr(queue, "enqueue_discovery", runs.append)
     return runs
+
+
+# --- SSH simulator --------------------------------------------------------------------
+
+
+@pytest.fixture(scope="session")
+async def ssh_sim():
+    """Fake Cisco IOS / NX-OS / Arista CLIs over SSH. Yields {"ports": {platform: port},
+    "private_key": OpenSSH key accepted for the SSH user}."""
+    import asyncssh
+
+    from tests import sshsim
+
+    key = asyncssh.generate_private_key("ssh-ed25519")
+    servers = await sshsim.start(
+        authorized_key=key.export_public_key().decode(),
+    )
+    yield {
+        "ports": {device.platform: port for device, port, _ in servers},
+        "private_key": key.export_private_key().decode(),
+    }
+    for _, _, server in servers:
+        server.close()

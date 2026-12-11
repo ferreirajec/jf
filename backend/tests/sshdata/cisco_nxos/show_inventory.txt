@@ -1,0 +1,18 @@
+NAME: "Chassis",  DESCR: "Nexus9000 C93180YC-FX Chassis"         
+PID: N9K-C93180YC-FX     ,  VID: V04 ,  SN: FDO23040ABC          
+
+NAME: "Slot 1",  DESCR: "48x10/25G + 6x40/100G Ethernet Module"  
+PID: N9K-C93180YC-FX     ,  VID: V04 ,  SN: FDO23040ABC          
+
+NAME: "Power Supply 1",  DESCR: "Nexus9000 C93180YC-FX Chassis Power Supply"
+PID: NXA-PAC-650W-PE     ,  VID: V01 ,  SN: LIT23071AAA          
+
+NAME: "Power Supply 2",  DESCR: "Nexus9000 C93180YC-FX Chassis Power Supply"
+PID: NXA-PAC-650W-PE     ,  VID: V01 ,  SN: LIT23071BBB          
+
+NAME: "Fan 1",  DESCR: "Nexus9000 C93180YC-FX Chassis Fan Module"
+PID: NXA-FAN-30CFM-B     ,  VID: V01 ,  SN: N/A                  
+
+NAME: "Ethernet1/49",  DESCR: "CISCO-AVAGO"
+PID: QSFP-100G-SR4-S     ,  VID: V03 ,  SN: AVF2251AAAA          
+

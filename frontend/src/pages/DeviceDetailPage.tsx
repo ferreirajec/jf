@@ -2,10 +2,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { FirmwareSection } from "../components/FirmwareSection";
 import { HardwareSection } from "../components/HardwareSection";
+import { HealthBadge } from "../components/HealthBadge";
+import { HealthSection } from "../components/HealthSection";
 import { RunStatusBadge } from "../components/RunStatusBadge";
 import { StatusBadge } from "../components/StatusBadge";
 import { useDiscovery } from "../hooks/useDiscovery";
 import { api } from "../services/api";
+import type { DeviceUpdate } from "../types/api";
 import { credentialSummary, formatDate, formatUptime } from "../utils/format";
 
 function Info({ label, value, mono }: { label: string; value: string | number | null | undefined; mono?: boolean }) {
@@ -23,10 +26,11 @@ export function DeviceDetailPage() {
   const device = useQuery({ queryKey: ["device", id], queryFn: () => api.getDevice(id) });
   const neighbors = useQuery({ queryKey: ["neighbors", id], queryFn: () => api.neighbors(id) });
   const credentials = useQuery({ queryKey: ["credentials"], queryFn: api.listCredentials });
+  const platforms = useQuery({ queryKey: ["ssh-platforms"], queryFn: api.sshPlatforms, staleTime: Infinity });
   const { runs, discover, busy } = useDiscovery(id);
 
   const update = useMutation({
-    mutationFn: (body: { credential_id?: number | null; snmp_port?: number }) => api.updateDevice(id, body),
+    mutationFn: (body: DeviceUpdate) => api.updateDevice(id, body),
     onSuccess: (d) => {
       qc.setQueryData(["device", id], d);
       qc.invalidateQueries({ queryKey: ["credentials"] });
@@ -36,6 +40,23 @@ export function DeviceDetailPage() {
   if (device.isLoading) return <p className="text-slate-500">Loading…</p>;
   if (device.error) return <p role="alert" className="text-red-600">{device.error.message}</p>;
   const d = device.data!;
+  const noCredential = d.credential_id == null && d.ssh_credential_id == null;
+  const snmpCredentials = credentials.data?.filter((c) => c.kind !== "ssh") ?? [];
+  const sshCredentials = credentials.data?.filter((c) => c.kind === "ssh") ?? [];
+  const portInput = (field: "snmp_port" | "ssh_port", label: string) => (
+    <label>
+      {label}
+      <input
+        type="number"
+        min={1}
+        max={65535}
+        defaultValue={d[field]}
+        key={d[field]}
+        onBlur={(e) => Number(e.target.value) !== d[field] && update.mutate({ [field]: Number(e.target.value) })}
+        className="mt-1 block w-24 rounded border px-2 py-1"
+      />
+    </label>
+  );
 
   return (
     <div className="space-y-6">
@@ -44,14 +65,15 @@ export function DeviceDetailPage() {
           <Link to="/devices" className="text-sm text-slate-500 hover:underline">← Devices</Link>
           <h1 className="mt-1 flex items-center gap-3 text-xl font-semibold">
             {d.hostname} <StatusBadge status={d.status} />
+            <span className="text-sm font-normal text-slate-500">health</span> <HealthBadge status={d.health_status} />
           </h1>
           <p className="font-mono text-sm text-slate-500">{d.management_ip}</p>
         </div>
         <div className="text-right">
           <button
             onClick={() => discover.mutate()}
-            disabled={busy || d.credential_id == null}
-            title={d.credential_id == null ? "Assign a credential first" : undefined}
+            disabled={busy || noCredential}
+            title={noCredential ? "Assign an SNMP or SSH credential first" : undefined}
             className="rounded bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
           >
             {busy ? "Discovering…" : "Discover now"}
@@ -62,22 +84,42 @@ export function DeviceDetailPage() {
 
       {d.last_discovery_error && (
         <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
-          Last discovery failed: {d.last_discovery_error}
+          {d.status === "online" ? "Last discovery partly failed" : "Last discovery failed"}: {d.last_discovery_error}
         </p>
       )}
 
       <section className="rounded-lg bg-white p-4 shadow">
         <h2 className="mb-3 font-medium">Discovery settings</h2>
+        <p className="mb-3 text-sm text-slate-500">
+          SNMP gives inventory, neighbours and health; SSH reads the CLI (show version, inventory, LLDP). With both, SNMP
+          answers first and SSH fills the gaps.
+        </p>
         <div className="flex flex-wrap items-end gap-4 text-sm">
           <label>
-            Credential
+            SNMP credential
             <select
-              className="mt-1 block w-80 rounded border px-2 py-1"
+              className="mt-1 block w-72 rounded border px-2 py-1"
               value={d.credential_id ?? ""}
               onChange={(e) => update.mutate({ credential_id: e.target.value ? Number(e.target.value) : null })}
             >
               <option value="">— none —</option>
-              {credentials.data?.map((c) => (
+              {snmpCredentials.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({credentialSummary(c)})
+                </option>
+              ))}
+            </select>
+          </label>
+          {portInput("snmp_port", "SNMP port")}
+          <label>
+            SSH credential
+            <select
+              className="mt-1 block w-72 rounded border px-2 py-1"
+              value={d.ssh_credential_id ?? ""}
+              onChange={(e) => update.mutate({ ssh_credential_id: e.target.value ? Number(e.target.value) : null })}
+            >
+              <option value="">— none —</option>
+              {sshCredentials.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name} ({credentialSummary(c)})
                 </option>
@@ -85,17 +127,19 @@ export function DeviceDetailPage() {
             </select>
           </label>
           <label>
-            SNMP port
-            <input
-              type="number"
-              min={1}
-              max={65535}
-              defaultValue={d.snmp_port}
-              key={d.snmp_port}
-              onBlur={(e) => Number(e.target.value) !== d.snmp_port && update.mutate({ snmp_port: Number(e.target.value) })}
-              className="mt-1 block w-28 rounded border px-2 py-1"
-            />
+            SSH platform
+            <select
+              className="mt-1 block w-36 rounded border px-2 py-1"
+              value={d.ssh_platform ?? ""}
+              onChange={(e) => update.mutate({ ssh_platform: e.target.value || null })}
+            >
+              <option value="">autodetect</option>
+              {platforms.data?.map((p) => (
+                <option key={p}>{p}</option>
+              ))}
+            </select>
           </label>
+          {portInput("ssh_port", "SSH port")}
           {update.error && <p role="alert" className="text-red-600">{update.error.message}</p>}
         </div>
       </section>
@@ -108,8 +152,8 @@ export function DeviceDetailPage() {
           <Info label="Serial number" value={d.serial_number} mono />
           <Info label="Firmware" value={d.firmware_version} />
           <Info label="Type" value={d.device_type} />
-          <Info label="SNMP name" value={d.sys_name} />
-          <Info label="SNMP location" value={d.sys_location} />
+          <Info label="System name" value={d.sys_name} />
+          <Info label="Location" value={d.sys_location} />
           <Info label="Uptime" value={formatUptime(d.uptime_seconds)} />
           <Info label="Site / rack" value={[d.site, d.rack].filter(Boolean).join(" / ") || null} />
           <Info label="Plugin" value={d.discovery_plugin} />
@@ -120,6 +164,8 @@ export function DeviceDetailPage() {
           <p className="mt-4 rounded bg-slate-50 p-2 font-mono text-xs text-slate-600">{d.sys_description}</p>
         )}
       </section>
+
+      <HealthSection deviceId={id} />
 
       <FirmwareSection deviceId={id} />
 

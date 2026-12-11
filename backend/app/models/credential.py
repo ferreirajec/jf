@@ -11,11 +11,16 @@ from app.db.session import Base
 class CredentialKind(enum.StrEnum):
     SNMP_V2C = "snmp-v2c"
     SNMP_V3 = "snmp-v3"
+    SSH = "ssh"
+
+    @property
+    def is_snmp(self) -> bool:
+        return self in (CredentialKind.SNMP_V2C, CredentialKind.SNMP_V3)
 
 
 class Credential(Base):
     """Reusable access credential. Non-secret fields are stored in clear so they can be
-    shown; community strings and passwords are encrypted in ``secret``."""
+    shown; community strings, passwords and SSH keys are encrypted in ``secret``."""
 
     __tablename__ = "credentials"
 
@@ -25,8 +30,8 @@ class Credential(Base):
         Enum(CredentialKind, values_callable=lambda e: [m.value for m in e], native_enum=False)
     )
     description: Mapped[str | None] = mapped_column(String(255))
-    # SNMPv3 (USM) settings; unused for v2c.
-    snmp_username: Mapped[str | None] = mapped_column(String(64))
+    # SNMPv3 (USM) user or SSH login; unused for v2c.
+    username: Mapped[str | None] = mapped_column(String(64))
     auth_protocol: Mapped[str | None] = mapped_column(String(16))
     priv_protocol: Mapped[str | None] = mapped_column(String(16))
     context_name: Mapped[str | None] = mapped_column(String(64))

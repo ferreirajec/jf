@@ -6,8 +6,12 @@ import ipaddress
 import re
 from typing import TYPE_CHECKING, ClassVar
 
+import structlog
+
+from app.plugins import health
 from app.plugins.base import (
     DiscoveryResult,
+    HealthSensorInfo,
     InventoryItemInfo,
     NeighborInfo,
     PluginCapability,
@@ -20,6 +24,8 @@ from app.plugins.registry import GENERIC_SNMP, register_plugin
 
 if TYPE_CHECKING:
     from app.discovery.snmp import SnmpClient, Value
+
+logger = structlog.get_logger("dcm.discovery")
 
 SYS_DESCR = "1.3.6.1.2.1.1.1.0"
 SYS_OBJECT_ID = "1.3.6.1.2.1.1.2.0"
@@ -126,8 +132,12 @@ class GenericSnmpPlugin(SnmpDiscoveryPlugin):
             PluginCapability.DISCOVER_DEVICES,
             PluginCapability.DISCOVER_NEIGHBORS,
             PluginCapability.COLLECT_INVENTORY,
+            PluginCapability.COLLECT_HEALTH,
         ),
-        description="Standard MIBs: system group, ENTITY-MIB inventory, LLDP neighbours.",
+        description=(
+            "Standard MIBs: system group, ENTITY-MIB inventory, ENTITY-SENSOR-MIB health, "
+            "LLDP neighbours."
+        ),
     )
 
     # Vendor plugins override these two hooks.
@@ -176,7 +186,26 @@ class GenericSnmpPlugin(SnmpDiscoveryPlugin):
             or (chassis.software_rev if chassis else None)
         )
         result.neighbors = await self.lldp_neighbors(client)
+        result.health = await self.collect_health(client)
         return result
+
+    async def collect_health(self, client: SnmpClient) -> list[HealthSensorInfo] | None:
+        """Health readings, with thresholds applied. A failure here does not fail the
+        discovery: it leaves health unknown."""
+        from app.discovery.snmp import SnmpError
+
+        try:
+            sensors = await self.health_sensors(client)
+        except SnmpError as exc:
+            logger.warning("health collection failed", error=str(exc))
+            return None
+        for sensor in sensors:
+            health.apply_thresholds(sensor)
+        return sensors
+
+    async def health_sensors(self, client: SnmpClient) -> list[HealthSensorInfo]:
+        """Vendor plugins override this to read their own MIBs."""
+        return await health.entity_sensors(client)
 
     async def physical_inventory(self, client: SnmpClient) -> list[InventoryItemInfo]:
         rows = await client.walk(ENT_PHYSICAL)

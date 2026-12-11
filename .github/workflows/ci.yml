@@ -66,16 +66,29 @@ jobs:
             --agent-udpv4-endpoint=0.0.0.0:1161 > /tmp/snmpsim.log 2>&1 &
           for _ in $(seq 1 20); do grep -q "Listening at" /tmp/snmpsim.log && break; sleep 1; done
           cat /tmp/snmpsim.log | tail -3
-      - name: Smoke test (web, API, worker and SNMP discovery)
+      - name: Start SSH (CLI) simulator on the host
+        run: |
+          pip install asyncssh
+          cd backend && python -m tests.sshsim --host 0.0.0.0 --base-port 2200 > /tmp/sshsim.log 2>&1 &
+          for _ in $(seq 1 20); do grep -q "arista_eos" /tmp/sshsim.log && break; sleep 1; done
+          cat /tmp/sshsim.log
+      - name: Smoke test (web, API, worker, SNMP and SSH discovery)
         run: |
           # The host, as seen from the worker container, is its network gateway.
-          export SNMP_HOST=$(docker inspect "$(docker compose ps -q worker)" \
+          GATEWAY=$(docker inspect "$(docker compose ps -q worker)" \
             -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}')
+          export SNMP_HOST=$GATEWAY SSH_HOST=$GATEWAY
           scripts/smoke-test.sh
         env:
           ADMIN_PASSWORD: change-me-now
           SNMP_PORT: "1161"
           SNMP_COMMUNITY: cisco-switch
+          # tests/sshsim.py: cisco_ios on 2200 (asks for the enable secret)
+          SSH_PORT: "2200"
+          SSH_PLATFORM: cisco_ios
+          SSH_USER: netops
+          SSH_PASSWORD: sshpass123
+          SSH_ENABLE_SECRET: enablepass123
       - name: Logs
         if: always()
         run: docker compose logs --no-color

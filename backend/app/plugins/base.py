@@ -19,6 +19,7 @@ class PluginCapability(enum.StrEnum):
     DISCOVER_DEVICES = "discover_devices"
     DISCOVER_NEIGHBORS = "discover_neighbors"
     COLLECT_INVENTORY = "collect_inventory"
+    COLLECT_HEALTH = "collect_health"
     UPGRADE_FIRMWARE = "upgrade_firmware"
 
 
@@ -63,6 +64,21 @@ class InventoryItemInfo:
 
 
 @dataclass
+class HealthSensorInfo:
+    """One environmental reading: a temperature, a fan, a power supply..."""
+
+    kind: str  # temperature | fan | power-supply | voltage | current | power | other
+    name: str
+    status: str  # ok | warning | critical | unknown | not-present
+    source: str  # MIB it came from, e.g. entity-sensor, cisco-envmon
+    value: float | None = None
+    unit: str | None = None
+    threshold_warning: float | None = None
+    threshold_critical: float | None = None
+    ent_index: int | None = None
+
+
+@dataclass
 class DiscoveryResult:
     sys_name: str | None = None
     sys_description: str | None = None
@@ -76,6 +92,9 @@ class DiscoveryResult:
     device_type: str | None = None
     neighbors: list[NeighborInfo] = field(default_factory=list)
     inventory: list[InventoryItemInfo] = field(default_factory=list)
+    # None when health was not collected (e.g. SSH-only discovery); [] when the device
+    # exposes no sensors.
+    health: list[HealthSensorInfo] | None = None
 
 
 class SnmpDiscoveryPlugin:
@@ -106,3 +125,20 @@ def enterprise_number(sys_object_id: str | None) -> int | None:
         return int(sys_object_id[len(ENTERPRISES_PREFIX) :].split(".")[0])
     except ValueError:
         return None
+
+
+class SshDiscoveryPlugin:
+    """Base class for plugins that read a device's CLI over SSH.
+
+    ``platforms`` are the Netmiko device types the plugin handles (the first is the one
+    used to connect); ``commands`` are run in order and their raw output handed to
+    ``parse``, which needs no network and is unit-tested with recorded output.
+    """
+
+    metadata: ClassVar[PluginMetadata]
+    platforms: ClassVar[tuple[str, ...]] = ()
+    commands: ClassVar[tuple[str, ...]] = ()
+    enterprise_ids: ClassVar[tuple[int, ...]] = ()
+
+    def parse(self, outputs: dict[str, str]) -> DiscoveryResult:
+        raise NotImplementedError

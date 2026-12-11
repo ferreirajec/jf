@@ -1,0 +1,20 @@
+Capability codes:
+  (R) Router, (B) Bridge, (T) Telephone, (C) DOCSIS Cable Device
+  (W) WLAN Access Point, (P) Repeater, (S) Station, (O) Other
+Device ID            Local Intf      Hold-time  Capability  Port ID  
+
+Chassis id: 001c.7300.aa01
+Port id: Ethernet1/2
+Local Port id: Eth1/49
+Port Description: to lab-nx-01
+System Name: core-sw-01
+System Description: Arista Networks EOS version 4.30.1F running on an Arista Networks DCS-7280SR-48C6
+Time remaining: 95 seconds
+System Capabilities: B, R
+Enabled Capabilities: B, R
+Management Address: 10.0.0.2
+Management Address IPV6: not advertised
+Vlan ID: not advertised
+
+
+Total entries displayed: 1

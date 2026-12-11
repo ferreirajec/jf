@@ -21,7 +21,7 @@ Cada pull request corre automaticamente três jobs no separador **Checks** do PR
 |---|---|
 | `backend` | lint, testes em SQLite e em Postgres 16, incluindo descoberta SNMP v2c e v3 contra um agente simulado |
 | `frontend` | TypeScript, testes Vitest e build |
-| `docker compose smoke test` | constrói as imagens, levanta a stack completa e, através do nginx, faz login, gere um dispositivo e corre uma descoberta SNMP real pelo worker contra o simulador |
+| `docker compose smoke test` | constrói as imagens, levanta a stack completa e, através do nginx, faz login, gere um dispositivo e corre descobertas reais pelo worker contra os simuladores SNMP e SSH (inventário, saúde, firmware) |
 
 Se um job falhar, abra-o para ver o passo e os logs (o job de compose mostra os logs de todos os
 contentores no fim).
@@ -114,8 +114,8 @@ omissão; 0 desliga).
 
 ### Sem equipamentos: simulador
 
-Os testes usam um switch Cisco simulado (`backend/tests/snmpdata/cisco-switch.snmprec`, gerado
-por `generate.py` na mesma pasta). Para o usar à mão, com o stack a correr:
+Os testes usam dois equipamentos simulados, gerados por `backend/tests/snmpdata/generate.py`: um
+switch Cisco (community `cisco-switch`) e um leaf Arista com sensores (community `arista-leaf`). Para o usar à mão, com o stack a correr:
 
 ```bash
 pip install snmpsim
@@ -145,6 +145,77 @@ A página **Firmware** compara o firmware de cada equipamento com as **baselines
 
 Cada descoberta que encontra uma versão diferente regista-a no histórico de firmware do
 equipamento.
+
+## Estado de saúde
+
+Cada descoberta SNMP lê também os sensores do equipamento:
+
+- **ENTITY-SENSOR-MIB** (padrão): temperaturas, ventoinhas (RPM), tensões, correntes, potência
+  e estado das fontes. Na Arista os limites de aviso/crítico vêm da ARISTA-ENTITY-SENSOR-MIB.
+- **CISCO-ENVMON-MIB** nos Cisco: estado de fontes, ventoinhas e temperaturas como o próprio
+  equipamento o avalia. Plataformas que só têm CISCO-ENTITY-SENSOR-MIB também são lidas.
+
+Cada leitura fica `ok`, `warning`, `critical`, `unknown` ou `not-present`. Uma leitura `ok` acima
+de um limite passa a `warning` ou `critical`. O estado do equipamento é o pior de todas as
+leituras; sem leituras é `unknown`. Se a descoberta falhar, o estado volta a `unknown` e as
+últimas leituras ficam visíveis com a hora em que foram feitas.
+
+Onde aparece:
+- Na lista **Devices**: quatro cartões com o total por estado (clique para filtrar) e a coluna
+  Health.
+- Na página de cada equipamento, na secção **Health**, com o valor, os limites e a origem de
+  cada leitura.
+- Nos logs do worker: uma mudança de estado gera `device health changed`, com as leituras com
+  problema.
+
+A saúde é lida a cada descoberta, de hora a hora por omissão (`DISCOVERY_INTERVAL_MINUTES`).
+Alertas e métricas para Prometheus ficam para a fase 10.
+
+## Descoberta por SSH (CLI)
+
+Para equipamentos sem SNMP, ou para completar o que o SNMP não dá, a plataforma liga-se por SSH
+(Netmiko). Corre `show version`, `show inventory` e `show lldp neighbors detail` e interpreta a
+saída com os templates TextFSM da comunidade (ntc-templates).
+
+| Plataforma | Netmiko | Lê |
+|---|---|---|
+| Cisco IOS / IOS-XE | `cisco_ios`, `cisco_xe` | versão, modelo, série, uptime, inventário, LLDP |
+| Cisco NX-OS | `cisco_nxos` | idem |
+| Arista EOS | `arista_eos` | idem (+ `show hostname`) |
+
+Como usar:
+1. Em **Credentials**, crie uma credencial **SSH (CLI)** com utilizador e password e/ou chave
+   privada (Ed25519, ECDSA ou RSA, com passphrase opcional). Se o equipamento entra em `>`,
+   indique também o enable secret.
+2. No equipamento, escolha a **SSH credential**, a porta e a plataforma. Com `autodetect` a
+   plataforma é descoberta a partir do `show version`, o que demora mais uns segundos.
+3. Pode ter só SNMP, só SSH, ou os dois:
+   - Com os dois, o SNMP responde primeiro e o SSH preenche o que faltar. O plugin aparece como
+     `cisco+ssh_cisco_ios`.
+   - Se só um responder, a descoberta conta como sucesso e o erro do outro fica visível no
+     histórico.
+   - O estado de saúde vem sempre do SNMP.
+
+Teste manual:
+
+```bash
+ssh netops@10.0.0.1 "show version"
+```
+
+O utilizador só precisa de privilégio de leitura (`show`). Não é feita nenhuma alteração de
+configuração.
+
+> **Segurança:** por agora a chave do servidor SSH é aceite sem verificação (como o
+> `StrictHostKeyChecking=no`). A verificação das host keys fica para a fase 9, com o Vault.
+
+Sem equipamentos, há um simulador SSH com as três CLIs (saída gravada em
+`backend/tests/sshdata/`):
+
+```bash
+cd backend && python -m tests.sshsim --host 0.0.0.0 --base-port 2200
+# cisco_ios em 2200 (enable secret enablepass123), cisco_nxos em 2201, arista_eos em 2202
+# utilizador netops, password sshpass123
+```
 
 ## Migrações (Alembic)
 
@@ -188,7 +259,9 @@ scripts/    smoke-test.sh
 | POST | `/api/v1/auth/refresh` | público (refresh token) |
 | GET | `/api/v1/auth/me` | autenticado |
 | POST | `/api/v1/auth/users` | admin |
-| GET | `/api/v1/devices` | autenticado (filtros: `search`, `vendor`, `device_type`, `status`) |
+| GET | `/api/v1/devices` | autenticado (filtros: `search`, `vendor`, `device_type`, `status`, `health`) |
+| GET | `/api/v1/devices/health-summary`, `/devices/{id}/health` | autenticado |
+| GET | `/api/v1/devices/ssh-platforms` | autenticado |
 | POST/PATCH/DELETE | `/api/v1/devices[/{id}]` | admin, operator, network-engineer, storage-engineer |
 | POST | `/api/v1/devices/{id}/discover`, `/devices/discover-all` | admin, operator, engineers, automation |
 | GET | `/api/v1/devices/{id}/neighbors`, `/devices/{id}/discovery-runs` | autenticado |
@@ -207,7 +280,7 @@ scripts/    smoke-test.sh
 2. ~~Migrações Alembic e logging estruturado~~
 3. ~~Framework de plugins e descoberta SNMP (v2c e v3) com Celery~~
 4. ~~Inventário físico (módulos, PSUs, transceivers) e conformidade de firmware~~
-5. Descoberta por SSH/API (Netmiko/NAPALM) e estado de saúde (fontes, ventoinhas, temperatura)
+5. ~~Descoberta por SSH (Netmiko/TextFSM) e estado de saúde (fontes, ventoinhas, temperatura)~~
 6. Topologia (LLDP/CDP, React Flow)
 7. Orquestração de jobs e upgrades de firmware com aprovações
 8. Provisionamento de storage

@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     discovery_interval_minutes: int = 60  # 0 disables periodic rediscovery
     snmp_timeout_seconds: float = 3
     snmp_retries: int = 1
+    ssh_timeout_seconds: int = 15
 
     # Initial admin, created on startup when no user exists yet.
     first_admin_username: str = "admin"

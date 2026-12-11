@@ -1,0 +1,43 @@
+------------------------------------------------
+Local Intf: Te1/1/1
+Chassis id: 001c.7300.aa01
+Port id: Ethernet50/1
+Port Description: to lab-sw-02
+System Name: core-sw-01
+
+System Description: 
+Arista Networks EOS version 4.30.1F running on an Arista Networks DCS-7280SR-48C6
+
+Time remaining: 101 seconds
+System Capabilities: B,R
+Enabled Capabilities: B,R
+Management Addresses:
+    IP: 10.0.0.2
+Auto Negotiation - not supported
+Physical media capabilities - not advertised
+Media Attachment Unit type - not advertised
+Vlan ID: - not advertised
+
+------------------------------------------------
+Local Intf: Te1/1/2
+Chassis id: 001c.7300.bb02
+Port id: Ethernet50/1
+Port Description: to lab-sw-02
+System Name: core-sw-02
+
+System Description: 
+Arista Networks EOS version 4.30.1F running on an Arista Networks DCS-7280SR-48C6
+
+Time remaining: 97 seconds
+System Capabilities: B,R
+Enabled Capabilities: B,R
+Management Addresses:
+    IP: 10.0.0.3
+Auto Negotiation - not supported
+Physical media capabilities - not advertised
+Media Attachment Unit type - not advertised
+Vlan ID: - not advertised
+
+
+Total entries displayed: 2
+

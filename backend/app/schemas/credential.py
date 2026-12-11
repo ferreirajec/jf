@@ -12,12 +12,17 @@ PrivProtocol = Literal["DES", "3DES", "AES", "AES192", "AES256"]
 class CredentialFields(BaseModel):
     description: str | None = Field(default=None, max_length=255)
     community: str | None = Field(default=None, min_length=1, max_length=128)
-    snmp_username: str | None = Field(default=None, min_length=1, max_length=64)
+    username: str | None = Field(default=None, min_length=1, max_length=64)
     auth_protocol: AuthProtocol | None = None
     auth_password: str | None = Field(default=None, min_length=8, max_length=128)
     priv_protocol: PrivProtocol | None = None
     priv_password: str | None = Field(default=None, min_length=8, max_length=128)
     context_name: str | None = Field(default=None, max_length=64)
+    # SSH
+    password: str | None = Field(default=None, min_length=1, max_length=256)
+    private_key: str | None = Field(default=None, min_length=1, max_length=16_384)
+    passphrase: str | None = Field(default=None, min_length=1, max_length=256)
+    enable_secret: str | None = Field(default=None, min_length=1, max_length=256)
 
 
 class CredentialCreate(CredentialFields):
@@ -30,8 +35,21 @@ class CredentialCreate(CredentialFields):
             if not self.community:
                 raise ValueError("community is required for SNMP v2c")
             return self
-        if not self.snmp_username:
-            raise ValueError("snmp_username is required for SNMP v3")
+        if self.kind == CredentialKind.SSH:
+            if not self.username:
+                raise ValueError("username is required for SSH")
+            if not self.password and not self.private_key:
+                raise ValueError("SSH needs a password or a private key")
+            if self.private_key:
+                from app.discovery.ssh import SshError, load_private_key
+
+                try:
+                    load_private_key(self.private_key, self.passphrase)
+                except SshError as exc:
+                    raise ValueError(str(exc)) from None
+            return self
+        if not self.username:
+            raise ValueError("username is required for SNMP v3")
         if self.auth_protocol and not self.auth_password:
             raise ValueError("auth_password is required when auth_protocol is set")
         if self.priv_protocol and not self.auth_protocol:
@@ -54,10 +72,12 @@ class CredentialOut(BaseModel):
     name: str
     kind: CredentialKind
     description: str | None
-    snmp_username: str | None
+    username: str | None
     auth_protocol: str | None
     priv_protocol: str | None
     context_name: str | None
+    # Names of the secrets stored (never their values), e.g. ["password", "private_key"].
+    secret_fields: list[str] = []
     created_at: datetime
     updated_at: datetime
     device_count: int = 0

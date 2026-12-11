@@ -7,7 +7,7 @@ V2C = {"name": "lab-v2c", "kind": "snmp-v2c", "community": "s3cret-community"}
 V3 = {
     "name": "lab-v3",
     "kind": "snmp-v3",
-    "snmp_username": "dcmuser",
+    "username": "dcmuser",
     "auth_protocol": "SHA256",
     "auth_password": "authpass123",
     "priv_protocol": "AES",
@@ -25,7 +25,7 @@ async def test_create_and_list_never_returns_secrets(client, admin_headers):
     for secret in ("s3cret-community", "authpass123", "privpass123"):
         assert secret not in raw
     v3 = r.json()[1]
-    assert (v3["snmp_username"], v3["auth_protocol"], v3["priv_protocol"]) == (
+    assert (v3["username"], v3["auth_protocol"], v3["priv_protocol"]) == (
         "dcmuser",
         "SHA256",
         "AES",
@@ -43,11 +43,11 @@ async def test_validation(client, admin_headers):
     bad = [
         {"name": "a", "kind": "snmp-v2c"},
         {"name": "b", "kind": "snmp-v3"},
-        {"name": "c", "kind": "snmp-v3", "snmp_username": "u", "auth_protocol": "SHA"},
+        {"name": "c", "kind": "snmp-v3", "username": "u", "auth_protocol": "SHA"},
         {
             "name": "d",
             "kind": "snmp-v3",
-            "snmp_username": "u",
+            "username": "u",
             "priv_protocol": "AES",
             "priv_password": "privpass123",
         },
@@ -60,7 +60,7 @@ async def test_validation(client, admin_headers):
 
 
 async def test_v3_without_auth_is_allowed(client, admin_headers):
-    body = {"name": "noauth", "kind": "snmp-v3", "snmp_username": "monitor"}
+    body = {"name": "noauth", "kind": "snmp-v3", "username": "monitor"}
     r = await client.post("/api/v1/credentials", headers=admin_headers, json=body)
     assert r.status_code == 201
 

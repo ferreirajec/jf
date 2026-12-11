@@ -1,17 +1,31 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
+import { HealthBadge } from "../components/HealthBadge";
 import { StatusBadge } from "../components/StatusBadge";
 import { useDiscovery } from "../hooks/useDiscovery";
 import { api } from "../services/api";
-import type { Device, DeviceCreate, DeviceType } from "../types/api";
+import { HEALTH_STATUSES, type Device, type DeviceCreate, type DeviceType, type HealthStatus } from "../types/api";
 
 const DEVICE_TYPES: DeviceType[] = ["switch", "router", "firewall", "san-switch", "storage", "server", "other"];
-const EMPTY: DeviceCreate = { hostname: "", management_ip: "", vendor: "", device_type: "switch", snmp_port: 161 };
+const EMPTY: DeviceCreate = {
+  hostname: "",
+  management_ip: "",
+  vendor: "",
+  device_type: "switch",
+  snmp_port: 161,
+  ssh_port: 22,
+};
+const HEALTH_CARD: Record<HealthStatus, string> = {
+  critical: "border-red-300 text-red-800",
+  warning: "border-amber-300 text-amber-800",
+  ok: "border-emerald-300 text-emerald-800",
+  unknown: "border-slate-300 text-slate-600",
+};
 
 function DiscoverButton({ device }: { device: Device }) {
   const { discover, busy, latest } = useDiscovery(device.id);
-  if (device.credential_id == null) {
+  if (device.credential_id == null && device.ssh_credential_id == null) {
     return <span className="text-xs text-slate-400" title="Assign a credential on the device page">no credential</span>;
   }
   return (
@@ -31,9 +45,17 @@ export function DevicesPage() {
   const [search, setSearch] = useState("");
   const [form, setForm] = useState<DeviceCreate>(EMPTY);
   const [showForm, setShowForm] = useState(false);
+  const [health, setHealth] = useState<HealthStatus | undefined>();
 
-  const devices = useQuery({ queryKey: ["devices", search], queryFn: () => api.listDevices({ search }) });
+  const devices = useQuery({
+    queryKey: ["devices", search, health],
+    queryFn: () => api.listDevices({ search, health }),
+  });
+  const summary = useQuery({ queryKey: ["health-summary"], queryFn: api.healthSummary });
   const credentials = useQuery({ queryKey: ["credentials"], queryFn: api.listCredentials });
+  const platforms = useQuery({ queryKey: ["ssh-platforms"], queryFn: api.sshPlatforms, staleTime: Infinity });
+  const snmpCredentials = credentials.data?.filter((c) => c.kind !== "ssh") ?? [];
+  const sshCredentials = credentials.data?.filter((c) => c.kind === "ssh") ?? [];
 
   const create = useMutation({
     mutationFn: api.createDevice,
@@ -42,11 +64,15 @@ export function DevicesPage() {
       setShowForm(false);
       qc.invalidateQueries({ queryKey: ["devices"] });
       qc.invalidateQueries({ queryKey: ["credentials"] });
+      qc.invalidateQueries({ queryKey: ["health-summary"] });
     },
   });
   const remove = useMutation({
     mutationFn: api.deleteDevice,
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["devices"] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["devices"] });
+      qc.invalidateQueries({ queryKey: ["health-summary"] });
+    },
   });
   const discoverAll = useMutation({
     mutationFn: api.discoverAll,
@@ -130,7 +156,7 @@ export function DevicesPage() {
               onChange={(e) => setForm({ ...form, credential_id: e.target.value ? Number(e.target.value) : null })}
             >
               <option value="">— none —</option>
-              {credentials.data?.map((c) => (
+              {snmpCredentials.map((c) => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
             </select>
@@ -146,6 +172,43 @@ export function DevicesPage() {
               onChange={(e) => setForm({ ...form, snmp_port: Number(e.target.value) })}
             />
           </label>
+          <label className="text-sm">
+            SSH credential
+            <select
+              className="mt-1 w-full rounded border px-2 py-1"
+              value={form.ssh_credential_id ?? ""}
+              onChange={(e) => setForm({ ...form, ssh_credential_id: e.target.value ? Number(e.target.value) : null })}
+            >
+              <option value="">— none —</option>
+              {sshCredentials.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-sm">
+            SSH platform
+            <select
+              className="mt-1 w-full rounded border px-2 py-1"
+              value={form.ssh_platform ?? ""}
+              onChange={(e) => setForm({ ...form, ssh_platform: e.target.value || null })}
+            >
+              <option value="">autodetect</option>
+              {platforms.data?.map((p) => (
+                <option key={p}>{p}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-sm">
+            SSH port
+            <input
+              type="number"
+              min={1}
+              max={65535}
+              className="mt-1 w-full rounded border px-2 py-1"
+              value={form.ssh_port ?? 22}
+              onChange={(e) => setForm({ ...form, ssh_port: Number(e.target.value) })}
+            />
+          </label>
           <div className="col-span-4 flex items-center justify-end gap-3">
             {create.error && <p role="alert" className="text-sm text-red-600">{create.error.message}</p>}
             <button
@@ -158,23 +221,45 @@ export function DevicesPage() {
         </form>
       )}
 
+      <div className="grid grid-cols-4 gap-3" aria-label="Health summary">
+        {HEALTH_STATUSES.map((h) => (
+          <button
+            key={h}
+            onClick={() => setHealth(health === h ? undefined : h)}
+            aria-pressed={health === h}
+            className={`rounded-lg border-l-4 bg-white px-4 py-3 text-left shadow ${HEALTH_CARD[h]} ${
+              health === h ? "ring-2 ring-slate-900" : "hover:bg-slate-50"
+            }`}
+          >
+            <div className="text-2xl font-semibold">{summary.data?.[h] ?? "–"}</div>
+            <div className="text-xs uppercase tracking-wide">health {h}</div>
+          </button>
+        ))}
+      </div>
+      {health && (
+        <p className="text-sm text-slate-600">
+          Showing devices with health <strong>{health}</strong>.{" "}
+          <button onClick={() => setHealth(undefined)} className="text-sky-700 hover:underline">Show all</button>
+        </p>
+      )}
+
       {devices.error && <p role="alert" className="text-red-600">{devices.error.message}</p>}
       {remove.error && <p role="alert" className="text-red-600">{remove.error.message}</p>}
 
       <table className="w-full overflow-hidden rounded-lg bg-white text-sm shadow">
         <thead className="bg-slate-100 text-left">
           <tr>
-            {["Hostname", "IP", "Vendor", "Model", "Type", "Status", "Firmware", "Site", "", ""].map((h, i) => (
+            {["Hostname", "IP", "Vendor", "Model", "Type", "Status", "Health", "Firmware", "Site", "", ""].map((h, i) => (
               <th key={i} className="px-3 py-2 font-medium">{h}</th>
             ))}
           </tr>
         </thead>
         <tbody>
           {devices.isLoading && (
-            <tr><td colSpan={10} className="px-3 py-6 text-center text-slate-500">Loading…</td></tr>
+            <tr><td colSpan={11} className="px-3 py-6 text-center text-slate-500">Loading…</td></tr>
           )}
           {devices.data?.items.length === 0 && (
-            <tr><td colSpan={10} className="px-3 py-6 text-center text-slate-500">No devices yet.</td></tr>
+            <tr><td colSpan={11} className="px-3 py-6 text-center text-slate-500">No devices yet.</td></tr>
           )}
           {devices.data?.items.map((d) => (
             <tr key={d.id} className="border-t">
@@ -186,6 +271,7 @@ export function DevicesPage() {
               <td className="px-3 py-2">{d.model ?? "—"}</td>
               <td className="px-3 py-2">{d.device_type}</td>
               <td className="px-3 py-2"><StatusBadge status={d.status} /></td>
+              <td className="px-3 py-2"><HealthBadge status={d.health_status} /></td>
               <td className="px-3 py-2">{d.firmware_version ?? "—"}</td>
               <td className="px-3 py-2">{d.site ?? "—"}</td>
               <td className="px-3 py-2"><DiscoverButton device={d} /></td>

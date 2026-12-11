@@ -93,7 +93,7 @@ async def test_discovery_snmp_v3_auth_priv(client, admin_headers, snmp_agent, qu
         {
             "name": "v3",
             "kind": "snmp-v3",
-            "snmp_username": SNMP_V3["username"],
+            "username": SNMP_V3["username"],
             "auth_protocol": SNMP_V3["auth_protocol"],
             "auth_password": SNMP_V3["auth_password"],
             "priv_protocol": SNMP_V3["priv_protocol"],
@@ -114,7 +114,7 @@ async def test_wrong_v3_password_fails_cleanly(client, admin_headers, snmp_agent
         {
             "name": "v3-bad",
             "kind": "snmp-v3",
-            "snmp_username": SNMP_V3["username"],
+            "username": SNMP_V3["username"],
             "auth_protocol": "SHA",
             "auth_password": "wrong-password",
             "priv_protocol": "AES",

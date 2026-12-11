@@ -19,13 +19,17 @@ interface FormState {
   kind: CredentialKind;
   description: string;
   community: string;
-  snmp_username: string;
+  username: string;
   level: Level;
   auth_protocol: AuthProtocol;
   auth_password: string;
   priv_protocol: PrivProtocol;
   priv_password: string;
   context_name: string;
+  password: string;
+  private_key: string;
+  passphrase: string;
+  enable_secret: string;
 }
 
 const EMPTY: FormState = {
@@ -33,23 +37,36 @@ const EMPTY: FormState = {
   kind: "snmp-v3",
   description: "",
   community: "",
-  snmp_username: "",
+  username: "",
   level: "authPriv",
   auth_protocol: "SHA256",
   auth_password: "",
   priv_protocol: "AES",
   priv_password: "",
   context_name: "",
+  password: "",
+  private_key: "",
+  passphrase: "",
+  enable_secret: "",
 };
 
 function toRequest(f: FormState): CredentialCreate {
   const base = { name: f.name, kind: f.kind, description: f.description || undefined };
   if (f.kind === "snmp-v2c") return { ...base, community: f.community };
+  if (f.kind === "ssh")
+    return {
+      ...base,
+      username: f.username,
+      password: f.password || undefined,
+      private_key: f.private_key.trim() ? f.private_key : undefined,
+      passphrase: f.passphrase || undefined,
+      enable_secret: f.enable_secret || undefined,
+    };
   const auth = f.level !== "noAuthNoPriv";
   const priv = f.level === "authPriv";
   return {
     ...base,
-    snmp_username: f.snmp_username,
+    username: f.username,
     auth_protocol: auth ? f.auth_protocol : null,
     auth_password: auth ? f.auth_password : undefined,
     priv_protocol: priv ? f.priv_protocol : null,
@@ -78,14 +95,14 @@ export function CredentialsPage() {
   });
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm({ ...form, [key]: value });
-  const input = (key: keyof FormState, type = "text", required = true) => (
+  const input = (key: keyof FormState, type = "text", required = true, minLength?: number) => (
     <input
       type={type}
       className={inputClass}
       value={form[key] as string}
       onChange={(e) => set(key, e.target.value as never)}
       required={required}
-      minLength={type === "password" ? 8 : undefined}
+      minLength={minLength}
       autoComplete={type === "password" ? "new-password" : "off"}
     />
   );
@@ -96,6 +113,7 @@ export function CredentialsPage() {
   }
 
   const v3 = form.kind === "snmp-v3";
+  const ssh = form.kind === "ssh";
 
   return (
     <div className="space-y-4">
@@ -103,7 +121,8 @@ export function CredentialsPage() {
         <div>
           <h1 className="text-xl font-semibold">Credentials</h1>
           <p className="text-sm text-slate-500">
-            SNMP access used for discovery. Community strings and passwords are stored encrypted and never shown again.
+            SNMP and SSH access used for discovery. Community strings, passwords and keys are stored encrypted and never
+            shown again.
           </p>
         </div>
         <button
@@ -118,25 +137,56 @@ export function CredentialsPage() {
         <form onSubmit={onSubmit} className="space-y-4 rounded-lg bg-white p-4 shadow">
           <div className="grid grid-cols-3 gap-3">
             <Field label="Name">{input("name")}</Field>
-            <Field label="SNMP version">
+            <Field label="Type">
               <select className={inputClass} value={form.kind} onChange={(e) => set("kind", e.target.value as CredentialKind)}>
                 <option value="snmp-v3">SNMP v3</option>
                 <option value="snmp-v2c">SNMP v2c</option>
+                <option value="ssh">SSH (CLI)</option>
               </select>
             </Field>
             <Field label="Description">{input("description", "text", false)}</Field>
           </div>
 
-          {!v3 && (
+          {ssh && (
+            <>
+              <div className="grid grid-cols-3 gap-3">
+                <Field label="Username">{input("username")}</Field>
+                <Field label="Password" hint="Optional when a private key is given">
+                  {input("password", "password", !form.private_key.trim())}
+                </Field>
+                <Field label="Enable secret" hint="Only for devices that log in at '>' (Cisco IOS)">
+                  {input("enable_secret", "password", false)}
+                </Field>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div className="col-span-2">
+                  <Field label="Private key" hint="OpenSSH or PEM (Ed25519, ECDSA or RSA). Optional.">
+                    <textarea
+                      className={`${inputClass} h-24 font-mono text-xs`}
+                      value={form.private_key}
+                      onChange={(e) => set("private_key", e.target.value)}
+                      placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+                      spellCheck={false}
+                    />
+                  </Field>
+                </div>
+                <Field label="Key passphrase" hint="If the key is encrypted">
+                  {input("passphrase", "password", false)}
+                </Field>
+              </div>
+            </>
+          )}
+
+          {form.kind === "snmp-v2c" && (
             <div className="grid grid-cols-3 gap-3">
-              <Field label="Community">{input("community", "password")}</Field>
+              <Field label="Community">{input("community", "password", true, 1)}</Field>
             </div>
           )}
 
           {v3 && (
             <>
               <div className="grid grid-cols-3 gap-3">
-                <Field label="Username">{input("snmp_username")}</Field>
+                <Field label="Username">{input("username")}</Field>
                 <Field label="Security level">
                   <select className={inputClass} value={form.level} onChange={(e) => set("level", e.target.value as Level)}>
                     <option value="authPriv">authPriv (authentication + encryption)</option>
@@ -162,7 +212,7 @@ export function CredentialsPage() {
                     </select>
                   </Field>
                   <Field label="Auth password" hint="At least 8 characters">
-                    {input("auth_password", "password")}
+                    {input("auth_password", "password", true, 8)}
                   </Field>
                 </div>
               )}
@@ -180,7 +230,7 @@ export function CredentialsPage() {
                     </select>
                   </Field>
                   <Field label="Privacy password" hint="At least 8 characters">
-                    {input("priv_password", "password")}
+                    {input("priv_password", "password", true, 8)}
                   </Field>
                 </div>
               )}
