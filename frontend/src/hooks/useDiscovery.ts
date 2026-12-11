@@ -21,6 +21,8 @@ export function useDiscovery(deviceId: number) {
     if ((was === "pending" || was === "running") && (latest?.status === "success" || latest?.status === "failed")) {
       qc.invalidateQueries({ queryKey: ["device", deviceId] });
       qc.invalidateQueries({ queryKey: ["neighbors", deviceId] });
+      qc.invalidateQueries({ queryKey: ["inventory", deviceId] });
+      qc.invalidateQueries({ queryKey: ["firmware"] });
       qc.invalidateQueries({ queryKey: ["devices"] });
     }
   }, [latest?.status, deviceId, qc]);

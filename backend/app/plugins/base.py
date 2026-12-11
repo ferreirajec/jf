@@ -44,6 +44,25 @@ class NeighborInfo:
 
 
 @dataclass
+class InventoryItemInfo:
+    """One physical component (ENTITY-MIB entPhysicalEntry)."""
+
+    category: str  # chassis | stack | module | power-supply | fan | transceiver | cpu
+    ent_index: int
+    parent_index: int | None = None
+    name: str | None = None
+    description: str | None = None
+    model: str | None = None
+    serial_number: str | None = None
+    hardware_rev: str | None = None
+    firmware_rev: str | None = None
+    software_rev: str | None = None
+    manufacturer: str | None = None
+    is_fru: bool | None = None
+    port: str | None = None  # for transceivers: the port they are plugged into
+
+
+@dataclass
 class DiscoveryResult:
     sys_name: str | None = None
     sys_description: str | None = None
@@ -56,6 +75,7 @@ class DiscoveryResult:
     firmware_version: str | None = None
     device_type: str | None = None
     neighbors: list[NeighborInfo] = field(default_factory=list)
+    inventory: list[InventoryItemInfo] = field(default_factory=list)
 
 
 class SnmpDiscoveryPlugin:

@@ -38,7 +38,16 @@ def migrated_db():
 @pytest.fixture(autouse=True)
 async def clean_tables():
     async with engine.begin() as conn:
-        for table in ("device_neighbors", "discovery_runs", "devices", "credentials", "users"):
+        for table in (
+            "firmware_changes",
+            "inventory_items",
+            "firmware_baselines",
+            "device_neighbors",
+            "discovery_runs",
+            "devices",
+            "credentials",
+            "users",
+        ):
             await conn.execute(text(f"DELETE FROM {table}"))
     await seed_admin()
     yield

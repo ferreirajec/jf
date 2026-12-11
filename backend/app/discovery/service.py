@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from datetime import UTC, datetime
 
 import structlog
@@ -19,6 +20,8 @@ from app.models import (
     DeviceStatus,
     DeviceType,
     DiscoveryRun,
+    FirmwareChange,
+    InventoryItem,
     RunStatus,
 )
 from app.plugins import select_snmp_plugin
@@ -137,7 +140,26 @@ async def run_discovery(db: AsyncSession, run_id: int) -> DiscoveryRun:
         device.last_discovery_error = f"internal error: {exc}"
         run.status, run.error = RunStatus.FAILED, f"internal error: {exc}"
     else:
+        previous_firmware = device.firmware_version
+        had_firmware_history = await db.scalar(
+            select(FirmwareChange.id).where(FirmwareChange.device_id == device.id).limit(1)
+        )
         _apply(device, result, plugin)
+        if result.firmware_version and (
+            result.firmware_version != previous_firmware or not had_firmware_history
+        ):
+            db.add(
+                FirmwareChange(
+                    device_id=device.id,
+                    # A version typed in by hand before the first discovery is not history.
+                    previous_version=previous_firmware if had_firmware_history else None,
+                    new_version=result.firmware_version,
+                    discovery_run_id=run.id,
+                )
+            )
+        await db.execute(delete(InventoryItem).where(InventoryItem.device_id == device.id))
+        for item in result.inventory:
+            db.add(InventoryItem(device_id=device.id, **dataclasses.asdict(item)))
         await db.execute(delete(DeviceNeighbor).where(DeviceNeighbor.device_id == device.id))
         for n in result.neighbors:
             db.add(
@@ -156,7 +178,12 @@ async def run_discovery(db: AsyncSession, run_id: int) -> DiscoveryRun:
                 )
             )
         run.status, run.plugin = RunStatus.SUCCESS, plugin
-        log.info("discovery succeeded", plugin=plugin, neighbors=len(result.neighbors))
+        log.info(
+            "discovery succeeded",
+            plugin=plugin,
+            neighbors=len(result.neighbors),
+            inventory=len(result.inventory),
+        )
 
     run.finished_at = datetime.now(UTC)
     await db.commit()

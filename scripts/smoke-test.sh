@@ -63,6 +63,8 @@ if [ -n "${SNMP_HOST:-}" ]; then
   [ "$STATUS" = success ]
   curl -fsS "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN" |
     python3 -c 'import json,sys; d=json.load(sys.stdin); print("  ", d["vendor"], d["model"], d["firmware_version"]); assert d["status"] == "online"'
+  curl -fsS "$API/devices/$DEV/inventory" -H "Authorization: Bearer $TOKEN" |
+    python3 -c 'import json,sys; i=json.load(sys.stdin); print("   inventory:", len(i), "components"); assert i'
   curl -fsS -X DELETE "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN"
   curl -fsS -X DELETE "$API/credentials/$CRED" -H "Authorization: Bearer $TOKEN"
   echo "  OK"

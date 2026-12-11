@@ -1,11 +1,17 @@
 import { useAuth } from "../store/auth";
 import type {
+  Baseline,
+  BaselineInput,
+  ComplianceReport,
+  ComplianceStatus,
   Credential,
   CredentialCreate,
   Device,
   DeviceCreate,
+  DeviceFirmware,
   DeviceUpdate,
   DiscoveryRun,
+  InventoryItem,
   Neighbor,
   Page,
   TokenPair,
@@ -98,4 +104,15 @@ export const api = {
   createCredential: (body: CredentialCreate) =>
     request<Credential>("/credentials", { method: "POST", body: JSON.stringify(body) }),
   deleteCredential: (id: number) => request<void>(`/credentials/${id}`, { method: "DELETE" }),
+
+  inventory: (id: number) => request<InventoryItem[]>(`/devices/${id}/inventory`),
+  deviceFirmware: (id: number) => request<DeviceFirmware>(`/devices/${id}/firmware`),
+  compliance: (status?: ComplianceStatus) =>
+    request<ComplianceReport>(`/firmware/compliance${status ? `?status=${status}` : ""}`),
+  listBaselines: () => request<Baseline[]>("/firmware/baselines"),
+  createBaseline: (body: BaselineInput) =>
+    request<Baseline>("/firmware/baselines", { method: "POST", body: JSON.stringify(body) }),
+  updateBaseline: (id: number, body: Partial<BaselineInput>) =>
+    request<Baseline>(`/firmware/baselines/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteBaseline: (id: number) => request<void>(`/firmware/baselines/${id}`, { method: "DELETE" }),
 };

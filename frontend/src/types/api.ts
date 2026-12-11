@@ -126,3 +126,78 @@ export interface Page<T> {
   items: T[];
   total: number;
 }
+
+export interface InventoryItem {
+  id: number;
+  category: string;
+  ent_index: number;
+  parent_index: number | null;
+  name: string | null;
+  description: string | null;
+  model: string | null;
+  serial_number: string | null;
+  hardware_rev: string | null;
+  firmware_rev: string | null;
+  software_rev: string | null;
+  manufacturer: string | null;
+  is_fru: boolean | null;
+  port: string | null;
+  discovered_at: string;
+}
+
+export interface FirmwareChange {
+  id: number;
+  previous_version: string | null;
+  new_version: string;
+  detected_at: string;
+}
+
+export type ComplianceStatus = "compliant" | "non-compliant" | "unknown" | "no-baseline";
+export const COMPLIANCE_STATUSES: ComplianceStatus[] = ["non-compliant", "unknown", "compliant", "no-baseline"];
+
+export interface DeviceCompliance {
+  device_id: number;
+  hostname: string;
+  vendor: string;
+  model: string | null;
+  device_type: DeviceType;
+  firmware_version: string | null;
+  status: ComplianceStatus;
+  baseline_id: number | null;
+  baseline_name: string | null;
+  target_version: string | null;
+  last_discovered_at: string | null;
+}
+
+export interface ComplianceReport {
+  summary: Record<ComplianceStatus, number>;
+  devices: DeviceCompliance[];
+}
+
+export interface DeviceFirmware {
+  compliance: DeviceCompliance;
+  history: FirmwareChange[];
+}
+
+export interface Baseline {
+  id: number;
+  name: string;
+  vendor: string;
+  model_pattern: string | null;
+  device_type: DeviceType | null;
+  approved_versions: string[];
+  notes: string | null;
+  device_count: number;
+  non_compliant_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BaselineInput {
+  name: string;
+  vendor: string;
+  model_pattern: string | null;
+  device_type: DeviceType | null;
+  approved_versions: string[];
+  notes: string | null;
+}
