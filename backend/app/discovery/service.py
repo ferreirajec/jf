@@ -245,6 +245,8 @@ async def _store(
                 remote_chassis_id=n.remote_chassis_id,
                 remote_management_ip=n.remote_management_ip,
                 remote_system_description=n.remote_system_description,
+                remote_platform=n.remote_platform,
+                protocol=n.protocol,
                 remote_device_id=await _match_device(
                     db, device.id, n.remote_system_name, n.remote_management_ip
                 ),

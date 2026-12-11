@@ -158,6 +158,8 @@ export interface Neighbor {
   remote_chassis_id: string | null;
   remote_management_ip: string | null;
   remote_system_description: string | null;
+  remote_platform: string | null;
+  protocol: "lldp" | "cdp";
   remote_device_id: number | null;
   discovered_at: string;
 }
@@ -240,4 +242,42 @@ export interface BaselineInput {
   device_type: DeviceType | null;
   approved_versions: string[];
   notes: string | null;
+}
+
+export interface TopologyNode {
+  id: string;
+  kind: "device" | "external";
+  label: string;
+  device_id: number | null;
+  management_ip: string | null;
+  vendor: string | null;
+  model: string | null;
+  device_type: DeviceType | null;
+  status: DeviceStatus | null;
+  health_status: HealthStatus | null;
+  site: string | null;
+  platform: string | null;
+  description: string | null;
+  x: number | null;
+  y: number | null;
+}
+
+export interface TopologyLink {
+  source_port: string | null;
+  target_port: string | null;
+  protocols: string[];
+  confirmed: boolean;
+}
+
+export interface TopologyEdge {
+  id: string;
+  source: string;
+  target: string;
+  links: TopologyLink[];
+}
+
+export interface Topology {
+  nodes: TopologyNode[];
+  edges: TopologyEdge[];
+  sites: string[];
 }

@@ -67,6 +67,8 @@ if [ -n "${SNMP_HOST:-}" ]; then
     python3 -c 'import json,sys; i=json.load(sys.stdin); print("   inventory:", len(i), "components"); assert i'
   curl -fsS "$API/devices/$DEV/health" -H "Authorization: Bearer $TOKEN" |
     python3 -c 'import json,sys; h=json.load(sys.stdin); print("   health:", h["status"], len(h["sensors"]), "readings")'
+  curl -fsS "$API/topology" -H "Authorization: Bearer $TOKEN" |
+    python3 -c 'import json,sys; t=json.load(sys.stdin); print("   topology:", len(t["nodes"]), "nodes,", len(t["edges"]), "edges"); assert t["edges"]'
   curl -fsS -X DELETE "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN"
   curl -fsS -X DELETE "$API/credentials/$CRED" -H "Authorization: Bearer $TOKEN"
   echo "  OK"

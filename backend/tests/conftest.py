@@ -40,6 +40,7 @@ async def clean_tables():
     async with engine.begin() as conn:
         for table in (
             "health_sensors",
+            "topology_positions",
             "firmware_changes",
             "inventory_items",
             "firmware_baselines",

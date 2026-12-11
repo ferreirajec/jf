@@ -220,7 +220,11 @@ async def test_ssh_discovery_with_password_and_enable(client, admin_headers, ssh
     neighbors = (
         await client.get(f"/api/v1/devices/{device['id']}/neighbors", headers=admin_headers)
     ).json()
-    assert [n["remote_system_name"] for n in neighbors] == ["core-sw-01", "core-sw-02"]
+    assert [(n["protocol"], n["remote_system_name"]) for n in neighbors] == [
+        ("cdp", "access-sw-07.example.net"),
+        ("lldp", "core-sw-01"),
+        ("lldp", "core-sw-02"),
+    ]
     history = (
         await client.get(f"/api/v1/devices/{device['id']}/firmware", headers=admin_headers)
     ).json()

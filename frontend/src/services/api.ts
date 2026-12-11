@@ -18,6 +18,7 @@ import type {
   Neighbor,
   Page,
   TokenPair,
+  Topology,
   User,
 } from "../types/api";
 
@@ -106,6 +107,15 @@ export const api = {
   deviceHealth: (id: number) => request<DeviceHealth>(`/devices/${id}/health`),
   healthSummary: () => request<HealthSummary>("/devices/health-summary"),
   sshPlatforms: () => request<string[]>("/devices/ssh-platforms"),
+  topology: (params: { site?: string; external?: boolean } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.site) qs.set("site", params.site);
+    if (params.external === false) qs.set("external", "false");
+    return request<Topology>(`/topology?${qs}`);
+  },
+  saveTopologyPositions: (positions: { key: string; x: number; y: number }[]) =>
+    request<void>("/topology/positions", { method: "PUT", body: JSON.stringify({ positions }) }),
+  resetTopologyPositions: () => request<void>("/topology/positions", { method: "DELETE" }),
 
   listCredentials: () => request<Credential[]>("/credentials"),
   createCredential: (body: CredentialCreate) =>

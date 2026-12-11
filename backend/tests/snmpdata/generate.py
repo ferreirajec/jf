@@ -177,6 +177,37 @@ def cisco_switch() -> dict[str, tuple[str, str]]:
     # Management address 10.0.0.2 of the first neighbour, encoded in the index.
     rows["1.0.8802.1.1.2.1.4.2.1.3.0.49.1.1.4.10.0.0.2"] = ("2", "2")
 
+    # CISCO-CDP-MIB cache (index ifIndex.deviceIndex) and the IF-MIB names of those ports.
+    # ifIndex 10102 has no ifName, so the local port comes from ifDescr.
+    rows["1.3.6.1.2.1.31.1.1.1.1.10101"] = ("4", "Gi1/0/1")
+    rows["1.3.6.1.2.1.2.2.1.2.10101"] = ("4", "GigabitEthernet1/0/1")
+    rows["1.3.6.1.2.1.2.2.1.2.10102"] = ("4", "GigabitEthernet1/0/2")
+    cdp = "1.3.6.1.4.1.9.9.23.1.2.1.1"
+    for idx, address, version, device_id, port, platform in [
+        (
+            "10101.1",
+            "0a000107",
+            "Cisco IOS Software, C2960X Software, Version 15.2(7)E8",
+            "access-sw-07.example.net",
+            "GigabitEthernet1/0/52",
+            "cisco WS-C2960X-48FPD-L",
+        ),
+        (
+            "10102.3",
+            "0a00000b",
+            "Cisco Nexus Operating System (NX-OS) Software, Version 9.3(12)",
+            "lab-nx-01(FDO23040ABC)",
+            "Ethernet1/2",
+            "N9K-C93180YC-FX",
+        ),
+    ]:
+        rows[f"{cdp}.3.{idx}"] = ("2", "1")  # address type ip
+        rows[f"{cdp}.4.{idx}"] = ("4x", address)
+        rows[f"{cdp}.5.{idx}"] = ("4", version)
+        rows[f"{cdp}.6.{idx}"] = ("4", device_id)
+        rows[f"{cdp}.7.{idx}"] = ("4", port)
+        rows[f"{cdp}.8.{idx}"] = ("4", platform)
+
     # CISCO-ENVMON-MIB. State: 1 normal, 2 warning, 3 critical, 5 notPresent.
     env = "1.3.6.1.4.1.9.9.13.1"
     rows[f"{env}.3.1.2.1008"] = ("4", "Switch 1 - Inlet Temp Sensor")
@@ -300,6 +331,21 @@ def arista_leaf() -> dict[str, tuple[str, str]]:
         for col, val in ((3, warn), (4, crit)):
             # Arista reports a missing threshold as a huge sentinel value.
             rows[f"{t}.{col}.{idx}"] = ("2", str(val if val is not None else 2147483647))
+
+    # LLDP: two uplinks to the core.
+    loc, rem = "1.0.8802.1.1.2.1.3.7.1", "1.0.8802.1.1.2.1.4.1.1"
+    for num, port, core, chassis in [
+        (49, "Ethernet49/1", "core-sw-01", "001c7300aa01"),
+        (50, "Ethernet50/1", "core-sw-02", "001c7300bb02"),
+    ]:
+        rows[f"{loc}.2.{num}"] = ("2", "5")
+        rows[f"{loc}.3.{num}"] = ("4x", _hex(port))
+        i = f"0.{num}.1"
+        rows[f"{rem}.4.{i}"] = ("2", "4")
+        rows[f"{rem}.5.{i}"] = ("4x", chassis)
+        rows[f"{rem}.6.{i}"] = ("2", "5")
+        rows[f"{rem}.7.{i}"] = ("4x", _hex("Ethernet3/1"))
+        rows[f"{rem}.9.{i}"] = ("4", f"{core}.example.net")
     return rows
 
 

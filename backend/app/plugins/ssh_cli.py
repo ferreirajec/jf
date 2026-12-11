@@ -16,6 +16,7 @@ from app.plugins.base import (
     PluginCategory,
     PluginMetadata,
     SshDiscoveryPlugin,
+    merge_neighbors,
 )
 from app.plugins.registry import register_plugin
 from app.plugins.snmp_generic import TRANSCEIVER
@@ -23,6 +24,7 @@ from app.plugins.snmp_generic import TRANSCEIVER
 SHOW_VERSION = "show version"
 SHOW_INVENTORY = "show inventory"
 SHOW_LLDP = "show lldp neighbors detail"
+SHOW_CDP = "show cdp neighbors detail"
 
 _CAPS = (
     PluginCapability.DISCOVER_DEVICES,
@@ -98,10 +100,27 @@ class CliPlugin(SshDiscoveryPlugin):
         if chassis:
             result.model = result.model or chassis.model
             result.serial_number = result.serial_number or chassis.serial_number
-        result.neighbors = [
-            self.neighbor(row) for row in _parse(platform, SHOW_LLDP, outputs.get(SHOW_LLDP))
-        ]
+        lldp = [self.neighbor(row) for row in _parse(platform, SHOW_LLDP, outputs.get(SHOW_LLDP))]
+        cdp = (
+            [self.cdp_neighbor(row) for row in _parse(platform, SHOW_CDP, outputs.get(SHOW_CDP))]
+            if SHOW_CDP in self.commands
+            else []
+        )
+        result.neighbors = merge_neighbors(lldp, cdp)
         return result
+
+    def cdp_neighbor(self, row: dict) -> NeighborInfo:
+        name = _clean(row.get("neighbor_name"))
+        return NeighborInfo(
+            local_port=_clean(row.get("local_interface")),
+            # NX-OS reports "name(serial)"
+            remote_system_name=re.sub(r"\([^)]*\)$", "", name).strip() if name else None,
+            remote_port=_clean(row.get("neighbor_interface")),
+            remote_management_ip=_clean(row.get("mgmt_address")),
+            remote_system_description=_clean(row.get("neighbor_description")),
+            remote_platform=_clean(row.get("platform")),
+            protocol="cdp",
+        )
 
     def parse_version(self, row: dict) -> DiscoveryResult:
         raise NotImplementedError
@@ -153,6 +172,7 @@ class CiscoIosSsh(CliPlugin):
     metadata: ClassVar = _meta("ssh_cisco_ios", "Cisco", "IOS and IOS-XE over SSH")
     platforms = ("cisco_ios", "cisco_xe")
     vendor = "Cisco"
+    commands = (*CliPlugin.commands, SHOW_CDP)
 
     def parse_version(self, row: dict) -> DiscoveryResult:
         return DiscoveryResult(
@@ -176,6 +196,7 @@ class CiscoNxosSsh(CliPlugin):
     metadata: ClassVar = _meta("ssh_cisco_nxos", "Cisco", "NX-OS over SSH")
     platforms = ("cisco_nxos",)
     vendor = "Cisco"
+    commands = (*CliPlugin.commands, SHOW_CDP)
 
     def parse_version(self, row: dict) -> DiscoveryResult:
         return DiscoveryResult(

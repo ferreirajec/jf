@@ -1,0 +1,21 @@
+----------------------------------------
+Device ID:lab-sw-02.example.net
+System Name: lab-sw-02
+
+Interface address(es):
+    IPv4 Address: 10.0.0.12
+Platform: cisco C9300-48P, Capabilities: Router Switch IGMP Filtering
+Interface: Ethernet1/1, Port ID (outgoing port): TenGigabitEthernet1/1/3
+Holdtime: 157 sec
+
+Version:
+Cisco IOS Software [Cupertino], Catalyst L3 Switch Software (CAT9K_IOSXE), Version 17.9.4a, RELEASE SOFTWARE (fc3)
+
+Advertisement Version: 2
+
+Native VLAN: 1
+Duplex: full
+
+MTU: 1500
+Mgmt address(es):
+    IPv4 Address: 10.0.0.12
