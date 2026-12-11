@@ -3,9 +3,11 @@
 Plataforma de gestão de infraestrutura de datacenter: descoberta e inventário de equipamentos,
 topologia, orquestração de firmware, provisionamento de storage e compliance.
 
-Estado atual: **fase 3**. Inclui autenticação com JWT e RBAC, inventário de dispositivos,
-**descoberta automática por SNMP v2c e v3** (sistema, hardware e vizinhos LLDP) com um sistema de
-plugins por fabricante, tarefas em segundo plano (Celery), migrações Alembic e logs JSON.
+Estado atual: **fase 4**. Inclui autenticação com JWT e RBAC, inventário de dispositivos,
+descoberta automática por SNMP v2c e v3 (sistema, vizinhos LLDP e **inventário físico**: chassis,
+módulos, fontes, ventoinhas e transceivers), **conformidade de firmware** com baselines e histórico
+de versões, um sistema de plugins por fabricante, tarefas em segundo plano (Celery), migrações
+Alembic e logs JSON.
 
 ## Como testar
 
@@ -112,8 +114,8 @@ omissão; 0 desliga).
 
 ### Sem equipamentos: simulador
 
-Os testes usam um switch Cisco simulado (`backend/tests/snmpdata/cisco-switch.snmprec`). Para o
-usar à mão, com o stack a correr:
+Os testes usam um switch Cisco simulado (`backend/tests/snmpdata/cisco-switch.snmprec`, gerado
+por `generate.py` na mesma pasta). Para o usar à mão, com o stack a correr:
 
 ```bash
 pip install snmpsim
@@ -122,6 +124,27 @@ snmpsim-command-responder --data-dir=backend/tests/snmpdata --agent-udpv4-endpoi
 
 Depois crie uma credencial v2c com community `cisco-switch` e um equipamento com o IP do servidor
 (visto do contentor, normalmente `172.17.0.1` ou o gateway da rede do compose) e porta SNMP 1161.
+
+## Inventário físico e firmware
+
+Cada descoberta lê a ENTITY-MIB e guarda os componentes do equipamento: chassis, módulos, fontes
+de alimentação, ventoinhas, CPUs e transceivers (SFP, QSFP…), com modelo, número de série,
+revisão de hardware e fabricante. Os transceivers mostram a porta onde estão ligados. Portas,
+contentores e sensores não são guardados. Aparecem na secção **Hardware** da página do
+equipamento.
+
+A página **Firmware** compara o firmware de cada equipamento com as **baselines**:
+
+- Uma baseline indica o fabricante, opcionalmente um padrão de modelo (`WS-C3750X-*`) e um tipo
+  de equipamento, e a lista de versões aprovadas. A primeira é a versão alvo.
+- Aplica-se a baseline mais específica: modelo exato, depois padrão mais longo, depois só
+  fabricante.
+- Estados: `compliant`, `non-compliant` (mostra a versão alvo), `firmware unknown` (há baseline
+  mas o firmware não é conhecido) e `no baseline`.
+- Criar e editar baselines: admin, network-engineer e storage-engineer.
+
+Cada descoberta que encontra uma versão diferente regista-a no histórico de firmware do
+equipamento.
 
 ## Migrações (Alembic)
 
@@ -172,6 +195,10 @@ scripts/    smoke-test.sh
 | GET | `/api/v1/credentials` | autenticado (sem segredos) |
 | POST/PATCH/DELETE | `/api/v1/credentials[/{id}]` | admin, operator, network-engineer, storage-engineer |
 | GET | `/api/v1/plugins` | autenticado |
+| GET | `/api/v1/devices/{id}/inventory`, `/devices/{id}/firmware` | autenticado |
+| GET | `/api/v1/firmware/compliance` | autenticado (filtros: `status`, `baseline_id`) |
+| GET | `/api/v1/firmware/baselines` | autenticado |
+| POST/PATCH/DELETE | `/api/v1/firmware/baselines[/{id}]` | admin, network-engineer, storage-engineer |
 | GET | `/api/v1/health`, `/health/live`, `/health/ready` | público |
 
 ## Roadmap
@@ -179,9 +206,10 @@ scripts/    smoke-test.sh
 1. ~~Esqueleto: auth, RBAC, dispositivos, health~~
 2. ~~Migrações Alembic e logging estruturado~~
 3. ~~Framework de plugins e descoberta SNMP (v2c e v3) com Celery~~
-4. Inventário físico detalhado (módulos, PSUs, transceivers), firmware e descoberta por SSH/API
-5. Topologia (LLDP/CDP, React Flow)
-6. Orquestração de jobs e upgrades de firmware com aprovações
-7. Provisionamento de storage
-8. Compliance, auditoria, Vault, LDAP/OIDC
-9. Helm, Prometheus/Grafana
+4. ~~Inventário físico (módulos, PSUs, transceivers) e conformidade de firmware~~
+5. Descoberta por SSH/API (Netmiko/NAPALM) e estado de saúde (fontes, ventoinhas, temperatura)
+6. Topologia (LLDP/CDP, React Flow)
+7. Orquestração de jobs e upgrades de firmware com aprovações
+8. Provisionamento de storage
+9. Compliance, auditoria, Vault, LDAP/OIDC
+10. HTTPS, Helm, Prometheus/Grafana

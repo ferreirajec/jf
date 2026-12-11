@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from app.plugins.base import (
     DiscoveryResult,
+    InventoryItemInfo,
     NeighborInfo,
     PluginCapability,
     PluginCategory,
@@ -27,8 +28,14 @@ SYS_NAME = "1.3.6.1.2.1.1.5.0"
 SYS_LOCATION = "1.3.6.1.2.1.1.6.0"
 
 ENT_PHYSICAL = "1.3.6.1.2.1.47.1.1.1.1"  # entPhysicalEntry
-ENT_CLASS, ENT_SOFTWARE_REV, ENT_SERIAL, ENT_MODEL = 5, 10, 11, 13
+ENT_DESCR, ENT_CONTAINED_IN, ENT_CLASS, ENT_NAME = 2, 4, 5, 7
+ENT_HARDWARE_REV, ENT_FIRMWARE_REV, ENT_SOFTWARE_REV = 8, 9, 10
+ENT_SERIAL, ENT_MFG, ENT_MODEL, ENT_IS_FRU = 11, 12, 13, 16
 ENT_CLASS_CHASSIS = 3
+ENT_CLASS_PORT = 10
+# PhysicalClass values kept in the inventory; containers, ports and sensors are skipped.
+ENT_CATEGORIES = {3: "chassis", 11: "stack", 9: "module", 6: "power-supply", 7: "fan", 12: "cpu"}
+TRANSCEIVER = re.compile(r"\b(Q?SFP|SFP28|SFP\+|XFP|GBIC|CFP\d?|OSFP|transceiver)", re.IGNORECASE)
 
 LLDP_LOC_PORT = "1.0.8802.1.1.2.1.3.7.1"  # lldpLocPortEntry
 LLDP_REM = "1.0.8802.1.1.2.1.4.1.1"  # lldpRemEntry
@@ -156,35 +163,88 @@ class GenericSnmpPlugin(SnmpDiscoveryPlugin):
             device_type=self.default_device_type,
         )
 
-        chassis = await self.chassis_inventory(client)
-        result.model = chassis.get("model")
-        result.serial_number = chassis.get("serial")
+        result.inventory = await self.physical_inventory(client)
+        chassis = next((i for i in result.inventory if i.category == "chassis"), None)
+        if chassis is None and result.inventory:
+            chassis = result.inventory[0]
+        if chassis:
+            result.model = chassis.model
+            result.serial_number = chassis.serial_number
         result.firmware_version = (
             await self.extra_firmware(client)
             or self.parse_firmware(sys_descr)
-            or chassis.get("software")
+            or (chassis.software_rev if chassis else None)
         )
         result.neighbors = await self.lldp_neighbors(client)
         return result
 
-    async def chassis_inventory(self, client: SnmpClient) -> dict[str, str | None]:
+    async def physical_inventory(self, client: SnmpClient) -> list[InventoryItemInfo]:
         rows = await client.walk(ENT_PHYSICAL)
         if not rows:
-            return {}
-        classes = _column(rows, ENT_PHYSICAL, ENT_CLASS)
-        chassis = sorted(i for i, c in classes.items() if c == ENT_CLASS_CHASSIS)
-        index = chassis[0] if chassis else min(classes, default=None)
-        if index is None:
-            return {}
-
-        def col(c: int) -> str | None:
-            return text(rows.get(f"{ENT_PHYSICAL}.{c}.{'.'.join(map(str, index))}"))
-
-        return {
-            "model": col(ENT_MODEL),
-            "serial": col(ENT_SERIAL),
-            "software": col(ENT_SOFTWARE_REV),
+            return []
+        cols = {
+            c: {k[0]: v for k, v in _column(rows, ENT_PHYSICAL, c).items() if len(k) == 1}
+            for c in (
+                ENT_DESCR,
+                ENT_CONTAINED_IN,
+                ENT_CLASS,
+                ENT_NAME,
+                ENT_HARDWARE_REV,
+                ENT_FIRMWARE_REV,
+                ENT_SOFTWARE_REV,
+                ENT_SERIAL,
+                ENT_MFG,
+                ENT_MODEL,
+                ENT_IS_FRU,
+            )
         }
+        classes, parents = cols[ENT_CLASS], cols[ENT_CONTAINED_IN]
+
+        def port_of(index: int) -> str | None:
+            """Name of the nearest port above this entity, for transceivers."""
+            seen = set()
+            parent = parents.get(index)
+            while isinstance(parent, int) and parent and parent not in seen:
+                seen.add(parent)
+                if classes.get(parent) == ENT_CLASS_PORT:
+                    return text(cols[ENT_NAME].get(parent)) or text(cols[ENT_DESCR].get(parent))
+                parent = parents.get(parent)
+            return None
+
+        items = []
+        for index in sorted(classes):
+            cls = classes[index]
+            if cls not in ENT_CATEGORIES:
+                continue
+            name, descr, model = (
+                text(cols[c].get(index)) for c in (ENT_NAME, ENT_DESCR, ENT_MODEL)
+            )
+            category = ENT_CATEGORIES[cls]
+            port = port_of(index)
+            if cls == 9 and (
+                port or TRANSCEIVER.search(" ".join(filter(None, (name, descr, model))))
+            ):
+                category = "transceiver"
+            fru = cols[ENT_IS_FRU].get(index)
+            parent = parents.get(index)
+            items.append(
+                InventoryItemInfo(
+                    category=category,
+                    ent_index=index,
+                    parent_index=parent if isinstance(parent, int) and parent else None,
+                    name=name,
+                    description=descr,
+                    model=model,
+                    serial_number=text(cols[ENT_SERIAL].get(index)),
+                    hardware_rev=text(cols[ENT_HARDWARE_REV].get(index)),
+                    firmware_rev=text(cols[ENT_FIRMWARE_REV].get(index)),
+                    software_rev=text(cols[ENT_SOFTWARE_REV].get(index)),
+                    manufacturer=text(cols[ENT_MFG].get(index)),
+                    is_fru={1: True, 2: False}.get(fru) if isinstance(fru, int) else None,
+                    port=port if category == "transceiver" else None,
+                )
+            )
+        return items
 
     async def lldp_neighbors(self, client: SnmpClient) -> list[NeighborInfo]:
         remote = await client.walk(LLDP_REM)

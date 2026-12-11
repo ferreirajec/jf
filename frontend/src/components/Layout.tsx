@@ -18,6 +18,9 @@ export function Layout() {
             <NavLink to="/devices" className={({ isActive }) => (isActive ? "underline" : "")}>
               Devices
             </NavLink>
+            <NavLink to="/firmware" className={({ isActive }) => (isActive ? "underline" : "")}>
+              Firmware
+            </NavLink>
             <NavLink to="/credentials" className={({ isActive }) => (isActive ? "underline" : "")}>
               Credentials
             </NavLink>

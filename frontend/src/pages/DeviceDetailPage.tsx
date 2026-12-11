@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
+import { FirmwareSection } from "../components/FirmwareSection";
+import { HardwareSection } from "../components/HardwareSection";
 import { RunStatusBadge } from "../components/RunStatusBadge";
 import { StatusBadge } from "../components/StatusBadge";
 import { useDiscovery } from "../hooks/useDiscovery";
@@ -118,6 +120,10 @@ export function DeviceDetailPage() {
           <p className="mt-4 rounded bg-slate-50 p-2 font-mono text-xs text-slate-600">{d.sys_description}</p>
         )}
       </section>
+
+      <FirmwareSection deviceId={id} />
+
+      <HardwareSection deviceId={id} />
 
       <section className="rounded-lg bg-white p-4 shadow">
         <h2 className="mb-3 font-medium">LLDP neighbours ({neighbors.data?.length ?? 0})</h2>
