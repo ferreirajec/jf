@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -18,6 +19,9 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
 
     cors_origins: list[str] = ["http://localhost:5173"]
+
+    log_level: str = "INFO"
+    log_format: Literal["json", "console"] = "json"
 
     # Initial admin, created on startup when no user exists yet.
     first_admin_username: str = "admin"
