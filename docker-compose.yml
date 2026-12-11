@@ -25,11 +25,38 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://dcm:${POSTGRES_PASSWORD:-dcm}@postgres:5432/dcm
       REDIS_URL: redis://redis:6379/0
+      RUN_MIGRATIONS: "1"
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
     ports:
       - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health/ready')"]
+      interval: 5s
+      retries: 30
+
+  # Runs discoveries. Needs network access (UDP 161) to the devices.
+  worker:
+    build: ./backend
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://dcm:${POSTGRES_PASSWORD:-dcm}@postgres:5432/dcm
+      REDIS_URL: redis://redis:6379/0
+    command: ["celery", "-A", "app.workers.celery_app", "worker", "--loglevel=INFO", "--concurrency=4"]
+    depends_on:
+      backend: { condition: service_healthy }
+
+  # Schedules periodic rediscovery (DISCOVERY_INTERVAL_MINUTES).
+  beat:
+    build: ./backend
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://dcm:${POSTGRES_PASSWORD:-dcm}@postgres:5432/dcm
+      REDIS_URL: redis://redis:6379/0
+    command: ["celery", "-A", "app.workers.celery_app", "beat", "--loglevel=INFO", "--schedule=/tmp/celerybeat-schedule"]
+    depends_on:
+      backend: { condition: service_healthy }
 
   frontend:
     build: ./frontend

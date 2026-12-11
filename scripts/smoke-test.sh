@@ -39,4 +39,33 @@ curl -fsS "$API/devices?search=$HOST" -H "Authorization: Bearer $TOKEN" |
 curl -fsS -X DELETE "$API/devices/$ID" -H "Authorization: Bearer $TOKEN"
 echo "  OK"
 
+# Optional: real SNMP discovery through the worker. Set SNMP_HOST (and SNMP_PORT,
+# SNMP_COMMUNITY) to a device or simulator the worker container can reach.
+if [ -n "${SNMP_HOST:-}" ]; then
+  echo "SNMP discovery of $SNMP_HOST:${SNMP_PORT:-161}:"
+  CRED=$(curl -fsS -X POST "$API/credentials" -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' \
+    -d "{\"name\":\"smoke-$HOST\",\"kind\":\"snmp-v2c\",\"community\":\"${SNMP_COMMUNITY:-public}\"}" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  DEV=$(curl -fsS -X POST "$API/devices" -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' \
+    -d "{\"hostname\":\"snmp-$HOST\",\"management_ip\":\"$SNMP_HOST\",\"snmp_port\":${SNMP_PORT:-161},\"vendor\":\"?\",\"device_type\":\"switch\",\"credential_id\":$CRED}" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  curl -fsS -X POST "$API/devices/$DEV/discover" -H "Authorization: Bearer $TOKEN" >/dev/null
+  STATUS=pending
+  for _ in $(seq 1 30); do
+    STATUS=$(curl -fsS "$API/devices/$DEV/discovery-runs" -H "Authorization: Bearer $TOKEN" |
+      python3 -c 'import json,sys; r=json.load(sys.stdin)[0]; print(r["status"]); r["error"] and print(r["error"], file=sys.stderr)')
+    [ "$STATUS" = success ] || [ "$STATUS" = failed ] && break
+    sleep 2
+  done
+  echo "  run: $STATUS"
+  [ "$STATUS" = success ]
+  curl -fsS "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN" |
+    python3 -c 'import json,sys; d=json.load(sys.stdin); print("  ", d["vendor"], d["model"], d["firmware_version"]); assert d["status"] == "online"'
+  curl -fsS -X DELETE "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN"
+  curl -fsS -X DELETE "$API/credentials/$CRED" -H "Authorization: Bearer $TOKEN"
+  echo "  OK"
+fi
+
 echo "Smoke test passed."

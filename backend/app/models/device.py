@@ -1,7 +1,7 @@
 import enum
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, String, func
+from sqlalchemy import DateTime, Enum, ForeignKey, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -42,6 +42,20 @@ class Device(Base):
     serial_number: Mapped[str | None] = mapped_column(String(128))
     site: Mapped[str | None] = mapped_column(String(128))
     rack: Mapped[str | None] = mapped_column(String(64))
+
+    # Discovery
+    credential_id: Mapped[int | None] = mapped_column(
+        ForeignKey("credentials.id", ondelete="RESTRICT"), index=True
+    )
+    snmp_port: Mapped[int] = mapped_column(default=161, server_default="161")
+    sys_name: Mapped[str | None] = mapped_column(String(255))
+    sys_description: Mapped[str | None] = mapped_column(Text)
+    sys_object_id: Mapped[str | None] = mapped_column(String(128))
+    sys_location: Mapped[str | None] = mapped_column(String(255))
+    uptime_seconds: Mapped[int | None]
+    discovery_plugin: Mapped[str | None] = mapped_column(String(64))
+    last_discovered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_discovery_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

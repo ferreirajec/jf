@@ -18,6 +18,9 @@ export function Layout() {
             <NavLink to="/devices" className={({ isActive }) => (isActive ? "underline" : "")}>
               Devices
             </NavLink>
+            <NavLink to="/credentials" className={({ isActive }) => (isActive ? "underline" : "")}>
+              Credentials
+            </NavLink>
           </nav>
         </div>
         <div className="flex items-center gap-4 text-sm">

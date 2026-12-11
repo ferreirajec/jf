@@ -1,0 +1,185 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useParams } from "react-router-dom";
+import { RunStatusBadge } from "../components/RunStatusBadge";
+import { StatusBadge } from "../components/StatusBadge";
+import { useDiscovery } from "../hooks/useDiscovery";
+import { api } from "../services/api";
+import { credentialSummary, formatDate, formatUptime } from "../utils/format";
+
+function Info({ label, value, mono }: { label: string; value: string | number | null | undefined; mono?: boolean }) {
+  return (
+    <div>
+      <dt className="text-xs uppercase tracking-wide text-slate-500">{label}</dt>
+      <dd className={`mt-0.5 ${mono ? "font-mono text-sm" : ""}`}>{value ?? "—"}</dd>
+    </div>
+  );
+}
+
+export function DeviceDetailPage() {
+  const id = Number(useParams().id);
+  const qc = useQueryClient();
+  const device = useQuery({ queryKey: ["device", id], queryFn: () => api.getDevice(id) });
+  const neighbors = useQuery({ queryKey: ["neighbors", id], queryFn: () => api.neighbors(id) });
+  const credentials = useQuery({ queryKey: ["credentials"], queryFn: api.listCredentials });
+  const { runs, discover, busy } = useDiscovery(id);
+
+  const update = useMutation({
+    mutationFn: (body: { credential_id?: number | null; snmp_port?: number }) => api.updateDevice(id, body),
+    onSuccess: (d) => {
+      qc.setQueryData(["device", id], d);
+      qc.invalidateQueries({ queryKey: ["credentials"] });
+    },
+  });
+
+  if (device.isLoading) return <p className="text-slate-500">Loading…</p>;
+  if (device.error) return <p role="alert" className="text-red-600">{device.error.message}</p>;
+  const d = device.data!;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex items-start justify-between">
+        <div>
+          <Link to="/devices" className="text-sm text-slate-500 hover:underline">← Devices</Link>
+          <h1 className="mt-1 flex items-center gap-3 text-xl font-semibold">
+            {d.hostname} <StatusBadge status={d.status} />
+          </h1>
+          <p className="font-mono text-sm text-slate-500">{d.management_ip}</p>
+        </div>
+        <div className="text-right">
+          <button
+            onClick={() => discover.mutate()}
+            disabled={busy || d.credential_id == null}
+            title={d.credential_id == null ? "Assign a credential first" : undefined}
+            className="rounded bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
+          >
+            {busy ? "Discovering…" : "Discover now"}
+          </button>
+          {discover.error && <p role="alert" className="mt-1 text-sm text-red-600">{discover.error.message}</p>}
+        </div>
+      </div>
+
+      {d.last_discovery_error && (
+        <p role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+          Last discovery failed: {d.last_discovery_error}
+        </p>
+      )}
+
+      <section className="rounded-lg bg-white p-4 shadow">
+        <h2 className="mb-3 font-medium">Discovery settings</h2>
+        <div className="flex flex-wrap items-end gap-4 text-sm">
+          <label>
+            Credential
+            <select
+              className="mt-1 block w-80 rounded border px-2 py-1"
+              value={d.credential_id ?? ""}
+              onChange={(e) => update.mutate({ credential_id: e.target.value ? Number(e.target.value) : null })}
+            >
+              <option value="">— none —</option>
+              {credentials.data?.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({credentialSummary(c)})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            SNMP port
+            <input
+              type="number"
+              min={1}
+              max={65535}
+              defaultValue={d.snmp_port}
+              key={d.snmp_port}
+              onBlur={(e) => Number(e.target.value) !== d.snmp_port && update.mutate({ snmp_port: Number(e.target.value) })}
+              className="mt-1 block w-28 rounded border px-2 py-1"
+            />
+          </label>
+          {update.error && <p role="alert" className="text-red-600">{update.error.message}</p>}
+        </div>
+      </section>
+
+      <section className="rounded-lg bg-white p-4 shadow">
+        <h2 className="mb-3 font-medium">Inventory</h2>
+        <dl className="grid grid-cols-4 gap-4">
+          <Info label="Vendor" value={d.vendor} />
+          <Info label="Model" value={d.model} />
+          <Info label="Serial number" value={d.serial_number} mono />
+          <Info label="Firmware" value={d.firmware_version} />
+          <Info label="Type" value={d.device_type} />
+          <Info label="SNMP name" value={d.sys_name} />
+          <Info label="SNMP location" value={d.sys_location} />
+          <Info label="Uptime" value={formatUptime(d.uptime_seconds)} />
+          <Info label="Site / rack" value={[d.site, d.rack].filter(Boolean).join(" / ") || null} />
+          <Info label="Plugin" value={d.discovery_plugin} />
+          <Info label="Last discovered" value={formatDate(d.last_discovered_at)} />
+          <Info label="sysObjectID" value={d.sys_object_id} mono />
+        </dl>
+        {d.sys_description && (
+          <p className="mt-4 rounded bg-slate-50 p-2 font-mono text-xs text-slate-600">{d.sys_description}</p>
+        )}
+      </section>
+
+      <section className="rounded-lg bg-white p-4 shadow">
+        <h2 className="mb-3 font-medium">LLDP neighbours ({neighbors.data?.length ?? 0})</h2>
+        <table className="w-full text-sm">
+          <thead className="text-left text-slate-500">
+            <tr>
+              {["Local port", "Neighbour", "Remote port", "Management IP", "Chassis ID"].map((h) => (
+                <th key={h} className="py-1 font-medium">{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {neighbors.data?.length === 0 && (
+              <tr><td colSpan={5} className="py-3 text-slate-500">No neighbours found (yet).</td></tr>
+            )}
+            {neighbors.data?.map((n) => (
+              <tr key={n.id} className="border-t">
+                <td className="py-1.5 font-mono">{n.local_port ?? "—"}</td>
+                <td className="py-1.5">
+                  {n.remote_device_id ? (
+                    <Link to={`/devices/${n.remote_device_id}`} className="text-sky-700 hover:underline">
+                      {n.remote_system_name}
+                    </Link>
+                  ) : (
+                    n.remote_system_name ?? "—"
+                  )}
+                </td>
+                <td className="py-1.5 font-mono" title={n.remote_port_description ?? undefined}>{n.remote_port ?? "—"}</td>
+                <td className="py-1.5 font-mono">{n.remote_management_ip ?? "—"}</td>
+                <td className="py-1.5 font-mono">{n.remote_chassis_id ?? "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+
+      <section className="rounded-lg bg-white p-4 shadow">
+        <h2 className="mb-3 font-medium">Discovery history</h2>
+        <table className="w-full text-sm">
+          <thead className="text-left text-slate-500">
+            <tr>
+              {["Started", "Trigger", "Status", "Plugin", "Error"].map((h) => (
+                <th key={h} className="py-1 font-medium">{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {runs.data?.length === 0 && (
+              <tr><td colSpan={5} className="py-3 text-slate-500">Never discovered.</td></tr>
+            )}
+            {runs.data?.map((r) => (
+              <tr key={r.id} className="border-t">
+                <td className="py-1.5">{formatDate(r.started_at ?? r.created_at)}</td>
+                <td className="py-1.5">{r.trigger}</td>
+                <td className="py-1.5"><RunStatusBadge status={r.status} /></td>
+                <td className="py-1.5">{r.plugin ?? "—"}</td>
+                <td className="py-1.5 text-red-700">{r.error ?? ""}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    </div>
+  );
+}

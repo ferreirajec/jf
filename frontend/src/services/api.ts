@@ -1,5 +1,16 @@
 import { useAuth } from "../store/auth";
-import type { Device, DeviceCreate, Page, TokenPair, User } from "../types/api";
+import type {
+  Credential,
+  CredentialCreate,
+  Device,
+  DeviceCreate,
+  DeviceUpdate,
+  DiscoveryRun,
+  Neighbor,
+  Page,
+  TokenPair,
+  User,
+} from "../types/api";
 
 const BASE = "/api/v1";
 
@@ -74,5 +85,17 @@ export const api = {
   },
   createDevice: (body: DeviceCreate) =>
     request<Device>("/devices", { method: "POST", body: JSON.stringify(body) }),
+  getDevice: (id: number) => request<Device>(`/devices/${id}`),
+  updateDevice: (id: number, body: DeviceUpdate) =>
+    request<Device>(`/devices/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteDevice: (id: number) => request<void>(`/devices/${id}`, { method: "DELETE" }),
+  discoverDevice: (id: number) => request<DiscoveryRun>(`/devices/${id}/discover`, { method: "POST" }),
+  discoverAll: () => request<{ queued: number }>("/devices/discover-all", { method: "POST" }),
+  discoveryRuns: (id: number) => request<DiscoveryRun[]>(`/devices/${id}/discovery-runs`),
+  neighbors: (id: number) => request<Neighbor[]>(`/devices/${id}/neighbors`),
+
+  listCredentials: () => request<Credential[]>("/credentials"),
+  createCredential: (body: CredentialCreate) =>
+    request<Credential>("/credentials", { method: "POST", body: JSON.stringify(body) }),
+  deleteCredential: (id: number) => request<void>(`/credentials/${id}`, { method: "DELETE" }),
 };
