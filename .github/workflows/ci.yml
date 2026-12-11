@@ -8,6 +8,16 @@ on:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dcm
+          POSTGRES_PASSWORD: dcm
+          POSTGRES_DB: dcm
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U dcm" --health-interval 5s --health-retries 10
     defaults:
       run:
         working-directory: backend
@@ -18,7 +28,12 @@ jobs:
           python-version: "3.12"
       - run: pip install -e '.[dev]'
       - run: ruff check . && ruff format --check .
-      - run: pytest -q
+      - name: Tests (SQLite)
+        run: pytest -q
+      - name: Tests (Postgres)
+        run: pytest -q
+        env:
+          TEST_DATABASE_URL: postgresql+asyncpg://dcm:dcm@localhost:5432/dcm
 
   frontend:
     runs-on: ubuntu-latest
@@ -35,3 +50,21 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+
+  compose:
+    name: docker compose smoke test
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env
+      - run: docker compose up -d --build
+      - run: scripts/smoke-test.sh
+        env:
+          ADMIN_PASSWORD: change-me-now
+      - name: Logs
+        if: always()
+        run: docker compose logs --no-color
+      - name: Stop stack
+        if: always()
+        run: docker compose down --volumes

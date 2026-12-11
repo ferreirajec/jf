@@ -3,47 +3,99 @@
 Plataforma de gestão de infraestrutura de datacenter: descoberta e inventário de equipamentos,
 topologia, orquestração de firmware, provisionamento de storage e compliance.
 
-Este repositório está na **fase 1 (esqueleto)**: autenticação com JWT e RBAC, inventário de
-dispositivos (CRUD) e health checks, com um frontend React para login e gestão de dispositivos.
+Estado atual: **fase 2**. Inclui autenticação com JWT e RBAC, inventário de dispositivos (CRUD),
+health checks, migrações Alembic e logs estruturados em JSON com `request_id`. O frontend React
+faz login e gestão de dispositivos.
 
-## Arranque rápido (Docker)
+## Como testar
+
+Há três formas, da mais simples para a mais completa.
+
+### 1. Pela CI do GitHub (sem instalar nada)
+
+Cada pull request corre automaticamente três jobs no separador **Checks** do PR:
+
+| Job | O que verifica |
+|---|---|
+| `backend` | lint, testes em SQLite e os mesmos testes em Postgres 16 |
+| `frontend` | TypeScript, testes Vitest e build |
+| `docker compose smoke test` | constrói as imagens, levanta a stack completa e faz login, cria, lista e apaga um dispositivo através do nginx |
+
+Se um job falhar, abra-o para ver o passo e os logs (o job de compose mostra os logs de todos os
+contentores no fim).
+
+### 2. Com Docker no seu computador
 
 ```bash
-cp .env.example .env      # e altere SECRET_KEY e FIRST_ADMIN_PASSWORD
-make up
+git clone https://github.com/ferreirajec/jf && cd jf
+git checkout feature/fase2-migracoes-logging   # ou master, depois do merge
+cp .env.example .env    # altere SECRET_KEY e FIRST_ADMIN_PASSWORD
+make up                 # ou: docker compose up -d --build
+make smoke              # teste automático contra a stack
 ```
 
-- Frontend: http://localhost:8080
-- API e documentação OpenAPI: http://localhost:8000/api/v1/docs
+Depois abra:
 
-Na primeira execução é criado o utilizador `FIRST_ADMIN_USERNAME` com `FIRST_ADMIN_PASSWORD`.
+- Aplicação: http://localhost:8080 (login com `admin` e o `FIRST_ADMIN_PASSWORD` do `.env`)
+- API interativa (Swagger): http://localhost:8000/api/v1/docs. Use **Authorize** com o mesmo
+  utilizador para experimentar os endpoints.
+- Logs: `make logs`
+- Parar: `make down` (os dados ficam no volume `postgres-data`; `docker compose down -v` apaga-os)
 
-## Desenvolvimento local
+Sem `make` (Windows): use os comandos `docker compose ...` equivalentes no `Makefile`.
+
+### 3. Desenvolvimento local, sem Docker
+
+Requer Python 3.11+ e Node 22.
 
 ```bash
 make backend-install
-cp .env.example backend/.env   # ajuste DATABASE_URL, por exemplo para sqlite+aiosqlite:///./dev.db
-make backend-dev               # http://localhost:8000
+cat > backend/.env <<'ENV'
+SECRET_KEY=uma-chave-de-desenvolvimento-com-32-caracteres-ou-mais
+DATABASE_URL=sqlite+aiosqlite:///./dev.db
+FIRST_ADMIN_PASSWORD=admin-dev-123
+LOG_FORMAT=console
+ENV
+make backend-dev        # aplica as migrações e arranca em http://localhost:8000
 
 make frontend-install
-make frontend-dev              # http://localhost:5173, faz proxy de /api para o backend
+make frontend-dev       # http://localhost:5173, com proxy de /api para o backend
+
+make test               # testes do backend e do frontend
 ```
 
-## Testes
+## Migrações (Alembic)
+
+O esquema da base de dados é gerido por migrações em `backend/alembic/versions`. No Docker são
+aplicadas automaticamente no arranque do backend.
 
 ```bash
-make test
+make migrate                              # aplicar
+make migration m="adicionar tabela racks" # gerar depois de alterar um modelo
+```
+
+Um teste (`test_models_match_migrations`) falha se um modelo mudar sem a migração correspondente.
+
+## Logs
+
+Cada pedido gera uma linha JSON com método, caminho, status, duração e `request_id`. O
+`request_id` vem do header `X-Request-ID` (ou é gerado) e é devolvido na resposta, para
+correlacionar pedidos entre serviços. `LOG_FORMAT=console` dá uma saída legível no terminal.
+
+```json
+{"method": "POST", "path": "/api/v1/devices", "status": 201, "duration_ms": 13.3, "event": "request", "request_id": "demo-42", "level": "info", "logger": "dcm.http", "timestamp": "2026-12-11T18:32:39.996691Z"}
 ```
 
 ## Estrutura
 
 ```
-backend/    FastAPI, SQLAlchemy 2 (async), JWT, testes pytest
+backend/    FastAPI, SQLAlchemy 2 (async), Alembic, structlog, testes pytest
 frontend/   React 18, TypeScript, Vite, Tailwind, TanStack Query, Zustand
-.github/    CI (lint, testes e build)
+scripts/    smoke-test.sh
+.github/    CI (lint, testes SQLite e Postgres, build, smoke test com docker compose)
 ```
 
-## API (fase 1)
+## API
 
 | Método | Caminho | Permissão |
 |---|---|---|
@@ -58,7 +110,7 @@ frontend/   React 18, TypeScript, Vite, Tailwind, TanStack Query, Zustand
 ## Roadmap
 
 1. ~~Esqueleto: auth, RBAC, dispositivos, health~~
-2. Migrações Alembic e logging estruturado
+2. ~~Migrações Alembic e logging estruturado~~
 3. Framework de plugins e descoberta (SNMP/SSH/API) com Celery
 4. Inventário físico e firmware
 5. Topologia (LLDP/CDP, React Flow)
