@@ -1,0 +1,29 @@
+from functools import lru_cache
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    app_name: str = "DataCenter Manager"
+    api_prefix: str = "/api/v1"
+
+    secret_key: str = Field(min_length=32)
+    access_token_minutes: int = 15
+    refresh_token_days: int = 7
+
+    database_url: str = "postgresql+asyncpg://dcm:dcm@localhost:5432/dcm"
+    redis_url: str = "redis://localhost:6379/0"
+
+    cors_origins: list[str] = ["http://localhost:5173"]
+
+    # Initial admin, created on startup when no user exists yet.
+    first_admin_username: str = "admin"
+    first_admin_password: str | None = None
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()  # type: ignore[call-arg]
