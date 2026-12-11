@@ -1,11 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { NavLink, Navigate, Outlet } from "react-router-dom";
+import { NavLink, Navigate, Outlet, useLocation } from "react-router-dom";
 import { api } from "../services/api";
 import { useAuth } from "../store/auth";
 
 export function Layout() {
   const { accessToken, logout } = useAuth();
   const me = useQuery({ queryKey: ["me"], queryFn: api.me, enabled: !!accessToken });
+  // The map uses the whole width of the window.
+  const wide = useLocation().pathname.startsWith("/topology");
 
   if (!accessToken) return <Navigate to="/login" replace />;
 
@@ -17,6 +19,9 @@ export function Layout() {
           <nav className="flex gap-4 text-sm">
             <NavLink to="/devices" className={({ isActive }) => (isActive ? "underline" : "")}>
               Devices
+            </NavLink>
+            <NavLink to="/topology" className={({ isActive }) => (isActive ? "underline" : "")}>
+              Topology
             </NavLink>
             <NavLink to="/firmware" className={({ isActive }) => (isActive ? "underline" : "")}>
               Firmware
@@ -37,7 +42,7 @@ export function Layout() {
           </button>
         </div>
       </header>
-      <main className="mx-auto max-w-6xl p-6">
+      <main className={wide ? "p-4" : "mx-auto max-w-6xl p-6"}>
         <Outlet />
       </main>
     </div>

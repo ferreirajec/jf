@@ -17,7 +17,7 @@ class PluginCategory(enum.StrEnum):
 
 class PluginCapability(enum.StrEnum):
     DISCOVER_DEVICES = "discover_devices"
-    DISCOVER_NEIGHBORS = "discover_neighbors"
+    DISCOVER_NEIGHBORS = "discover_neighbors"  # LLDP (and CDP on Cisco)
     COLLECT_INVENTORY = "collect_inventory"
     COLLECT_HEALTH = "collect_health"
     UPGRADE_FIRMWARE = "upgrade_firmware"
@@ -42,6 +42,24 @@ class NeighborInfo:
     remote_chassis_id: str | None = None
     remote_management_ip: str | None = None
     remote_system_description: str | None = None
+    remote_platform: str | None = None  # CDP only, e.g. "cisco WS-C2960X-48FPD-L"
+    protocol: str = "lldp"  # lldp | cdp
+
+
+def merge_neighbors(lldp: list[NeighborInfo], cdp: list[NeighborInfo]) -> list[NeighborInfo]:
+    """LLDP plus the CDP neighbours LLDP did not already report on the same port. When
+    both see a neighbour, LLDP wins but borrows the CDP platform."""
+    from app.netnames import normalize_port, short_name
+
+    seen = {(normalize_port(n.local_port), short_name(n.remote_system_name)): n for n in lldp}
+    merged = list(lldp)
+    for n in cdp:
+        twin = seen.get((normalize_port(n.local_port), short_name(n.remote_system_name)))
+        if twin is None:
+            merged.append(n)
+        elif not twin.remote_platform:
+            twin.remote_platform = n.remote_platform
+    return merged
 
 
 @dataclass

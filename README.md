@@ -21,7 +21,7 @@ Cada pull request corre automaticamente três jobs no separador **Checks** do PR
 |---|---|
 | `backend` | lint, testes em SQLite e em Postgres 16, incluindo descoberta SNMP v2c e v3 contra um agente simulado |
 | `frontend` | TypeScript, testes Vitest e build |
-| `docker compose smoke test` | constrói as imagens, levanta a stack completa e, através do nginx, faz login, gere um dispositivo e corre descobertas reais pelo worker contra os simuladores SNMP e SSH (inventário, saúde, firmware) |
+| `docker compose smoke test` | constrói as imagens, levanta a stack completa e, através do nginx, faz login, gere um dispositivo e corre descobertas reais pelo worker contra os simuladores SNMP e SSH (inventário, saúde, firmware, topologia) |
 
 Se um job falhar, abra-o para ver o passo e os logs (o job de compose mostra os logs de todos os
 contentores no fim).
@@ -217,6 +217,38 @@ cd backend && python -m tests.sshsim --host 0.0.0.0 --base-port 2200
 # utilizador netops, password sshpass123
 ```
 
+## Topologia
+
+A página **Topology** desenha a rede a partir dos vizinhos que cada descoberta encontra:
+
+- **LLDP** (LLDP-MIB ou `show lldp neighbors detail`) em todos os fabricantes.
+- **CDP** nos Cisco: CISCO-CDP-MIB por SNMP (as portas locais vêm da IF-MIB) ou
+  `show cdp neighbors detail` por SSH. Se o LLDP e o CDP virem o mesmo vizinho na mesma porta,
+  fica um só, do LLDP, com a plataforma que o CDP indicou.
+
+Como o mapa é construído:
+- Cada equipamento do inventário é um nó, mesmo sem ligações.
+- Os vizinhos que não estão no inventário aparecem como nós a tracejado ("not in inventory"),
+  com IP e plataforma quando conhecidos. Um vizinho visto por vários equipamentos é um só nó.
+- Os vizinhos são associados a equipamentos do inventário pelo nome (com ou sem domínio, e sem
+  o número de série que o NX-OS acrescenta) ou pelo IP de gestão. A associação é refeita sempre
+  que o mapa abre, por isso um equipamento acrescentado depois liga-se sem nova descoberta.
+- Um cabo visto pelas duas pontas conta como uma ligação. Os nomes das portas são comparados
+  já normalizados (`Te1/1/1` = `TenGigabitEthernet1/1/1`). Uma ligação vista só por uma ponta
+  fica a tracejado. Várias ligações entre os mesmos dois nós são uma linha mais grossa ("2
+  links").
+
+Na página:
+- **Site** mostra um site e os vizinhos diretos dos seus equipamentos, mesmo que estejam noutro
+  site.
+- **Colour by** pinta os nós pelo estado (online, unreachable…) ou pela saúde.
+- **Unmanaged neighbours** e **Port labels** mostram ou escondem os vizinhos fora do
+  inventário e as portas.
+- Clique num nó ou numa ligação para ver as portas; duplo clique abre a página do equipamento.
+- A disposição é automática, com os equipamentos com mais ligações em cima. Pode arrastar os
+  nós e usar **Save layout** (admin, operator, engineers): a disposição é partilhada por todos.
+  **Auto layout** volta a calcular e **Reset saved** esquece a disposição guardada.
+
 ## Migrações (Alembic)
 
 O esquema da base de dados é gerido por migrações em `backend/alembic/versions`. No Docker são
@@ -262,6 +294,8 @@ scripts/    smoke-test.sh
 | GET | `/api/v1/devices` | autenticado (filtros: `search`, `vendor`, `device_type`, `status`, `health`) |
 | GET | `/api/v1/devices/health-summary`, `/devices/{id}/health` | autenticado |
 | GET | `/api/v1/devices/ssh-platforms` | autenticado |
+| GET | `/api/v1/topology` | autenticado (filtros: `site`, `external=false`) |
+| PUT/DELETE | `/api/v1/topology/positions` | admin, operator, network-engineer, storage-engineer |
 | POST/PATCH/DELETE | `/api/v1/devices[/{id}]` | admin, operator, network-engineer, storage-engineer |
 | POST | `/api/v1/devices/{id}/discover`, `/devices/discover-all` | admin, operator, engineers, automation |
 | GET | `/api/v1/devices/{id}/neighbors`, `/devices/{id}/discovery-runs` | autenticado |
@@ -281,7 +315,7 @@ scripts/    smoke-test.sh
 3. ~~Framework de plugins e descoberta SNMP (v2c e v3) com Celery~~
 4. ~~Inventário físico (módulos, PSUs, transceivers) e conformidade de firmware~~
 5. ~~Descoberta por SSH (Netmiko/TextFSM) e estado de saúde (fontes, ventoinhas, temperatura)~~
-6. Topologia (LLDP/CDP, React Flow)
+6. ~~Topologia (LLDP/CDP, React Flow)~~
 7. Orquestração de jobs e upgrades de firmware com aprovações
 8. Provisionamento de storage
 9. Compliance, auditoria, Vault, LDAP/OIDC

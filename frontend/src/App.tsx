@@ -1,10 +1,14 @@
 import { Navigate, Route, Routes } from "react-router-dom";
+import { lazy, Suspense } from "react";
 import { Layout } from "./components/Layout";
 import { CredentialsPage } from "./pages/CredentialsPage";
 import { DeviceDetailPage } from "./pages/DeviceDetailPage";
 import { DevicesPage } from "./pages/DevicesPage";
 import { FirmwarePage } from "./pages/FirmwarePage";
 import { LoginPage } from "./pages/LoginPage";
+
+// React Flow is large: load it only when the map is opened.
+const TopologyPage = lazy(() => import("./pages/TopologyPage").then((m) => ({ default: m.TopologyPage })));
 
 export function App() {
   return (
@@ -14,6 +18,14 @@ export function App() {
         <Route path="/devices" element={<DevicesPage />} />
         <Route path="/devices/:id" element={<DeviceDetailPage />} />
         <Route path="/firmware" element={<FirmwarePage />} />
+        <Route
+          path="/topology"
+          element={
+            <Suspense fallback={<p className="text-slate-500">Loading map…</p>}>
+              <TopologyPage />
+            </Suspense>
+          }
+        />
         <Route path="/credentials" element={<CredentialsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/devices" replace />} />

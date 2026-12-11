@@ -6,9 +6,16 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar
 
 from app.plugins import health
-from app.plugins.base import HealthSensorInfo, PluginCapability, PluginCategory, PluginMetadata
+from app.plugins.base import (
+    HealthSensorInfo,
+    NeighborInfo,
+    PluginCapability,
+    PluginCategory,
+    PluginMetadata,
+    merge_neighbors,
+)
 from app.plugins.registry import register_plugin
-from app.plugins.snmp_generic import GenericSnmpPlugin, text
+from app.plugins.snmp_generic import GenericSnmpPlugin, cdp_neighbors, text
 
 if TYPE_CHECKING:
     from app.discovery.snmp import SnmpClient
@@ -31,6 +38,9 @@ class CiscoPlugin(GenericSnmpPlugin):
     enterprise_ids = (9,)
     # "Version 15.2(4)E10," (IOS/IOS-XE) and "Version 9.3(10)" (NX-OS)
     firmware_patterns = (r"Version\s+([\w.()\-]+)",)
+
+    async def neighbors(self, client: SnmpClient) -> list[NeighborInfo]:
+        return merge_neighbors(await self.lldp_neighbors(client), await cdp_neighbors(client))
 
     async def health_sensors(self, client: SnmpClient) -> list[HealthSensorInfo]:
         # CISCO-ENVMON-MIB has the vendor's own verdict for fans, supplies and

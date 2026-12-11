@@ -30,6 +30,8 @@ class NeighborOut(BaseModel):
     remote_chassis_id: str | None
     remote_management_ip: str | None
     remote_system_description: str | None
+    remote_platform: str | None
+    protocol: str
     remote_device_id: int | None
     discovered_at: datetime
 

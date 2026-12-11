@@ -33,7 +33,7 @@ class DiscoveryRun(Base):
 
 
 class DeviceNeighbor(Base):
-    """An LLDP neighbour seen on one of the device's ports at the last discovery."""
+    """An LLDP or CDP neighbour seen on one of the device's ports at the last discovery."""
 
     __tablename__ = "device_neighbors"
 
@@ -46,6 +46,8 @@ class DeviceNeighbor(Base):
     remote_chassis_id: Mapped[str | None] = mapped_column(String(128))
     remote_management_ip: Mapped[str | None] = mapped_column(String(45))
     remote_system_description: Mapped[str | None] = mapped_column(Text)
+    remote_platform: Mapped[str | None] = mapped_column(String(128))
+    protocol: Mapped[str] = mapped_column(String(8), default="lldp", server_default="lldp")
     # Set when the neighbour is itself a device in the inventory.
     remote_device_id: Mapped[int | None] = mapped_column(
         ForeignKey("devices.id", ondelete="SET NULL"), index=True

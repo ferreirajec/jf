@@ -64,14 +64,27 @@ async def test_discovery_snmp_v2c(client, admin_headers, snmp_agent, queued_runs
         await client.get(f"/api/v1/devices/{device['id']}/neighbors", headers=admin_headers)
     ).json()
     assert [
-        (n["local_port"], n["remote_system_name"], n["remote_port"], n["remote_device_id"])
+        (
+            n["protocol"],
+            n["local_port"],
+            n["remote_system_name"],
+            n["remote_port"],
+            n["remote_device_id"],
+        )
         for n in neighbors
     ] == [
-        ("Gi1/0/49", "core-sw-01", "Ethernet49/1", core["id"]),
-        ("Gi1/0/50", "core-sw-02", "00:1c:73:00:bb:31", None),
+        ("cdp", "Gi1/0/1", "access-sw-07.example.net", "GigabitEthernet1/0/52", None),
+        ("lldp", "Gi1/0/49", "core-sw-01", "Ethernet49/1", core["id"]),
+        ("lldp", "Gi1/0/50", "core-sw-02", "00:1c:73:00:bb:31", None),
+        # No ifName for this port: the local name comes from ifDescr; the NX-OS
+        # "name(serial)" CDP id is cleaned up.
+        ("cdp", "GigabitEthernet1/0/2", "lab-nx-01", "Ethernet1/2", None),
     ]
-    assert neighbors[0]["remote_management_ip"] == "10.0.0.2"
-    assert neighbors[0]["remote_chassis_id"] == "00:1c:73:00:aa:01"
+    by_port = {n["local_port"]: n for n in neighbors}
+    assert by_port["Gi1/0/49"]["remote_management_ip"] == "10.0.0.2"
+    assert by_port["Gi1/0/49"]["remote_chassis_id"] == "00:1c:73:00:aa:01"
+    assert by_port["Gi1/0/1"]["remote_management_ip"] == "10.0.1.7"
+    assert by_port["Gi1/0/1"]["remote_platform"] == "cisco WS-C2960X-48FPD-L"
 
     runs = (
         await client.get(f"/api/v1/devices/{device['id']}/discovery-runs", headers=admin_headers)
@@ -83,7 +96,7 @@ async def test_discovery_snmp_v2c(client, admin_headers, snmp_agent, queued_runs
     neighbors = (
         await client.get(f"/api/v1/devices/{device['id']}/neighbors", headers=admin_headers)
     ).json()
-    assert len(neighbors) == 2
+    assert len(neighbors) == 4
 
 
 async def test_discovery_snmp_v3_auth_priv(client, admin_headers, snmp_agent, queued_runs):

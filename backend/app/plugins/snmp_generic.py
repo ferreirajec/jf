@@ -185,7 +185,7 @@ class GenericSnmpPlugin(SnmpDiscoveryPlugin):
             or self.parse_firmware(sys_descr)
             or (chassis.software_rev if chassis else None)
         )
-        result.neighbors = await self.lldp_neighbors(client)
+        result.neighbors = await self.neighbors(client)
         result.health = await self.collect_health(client)
         return result
 
@@ -275,6 +275,10 @@ class GenericSnmpPlugin(SnmpDiscoveryPlugin):
             )
         return items
 
+    async def neighbors(self, client: SnmpClient) -> list[NeighborInfo]:
+        """Vendor plugins override this to add proprietary protocols (CDP)."""
+        return await self.lldp_neighbors(client)
+
     async def lldp_neighbors(self, client: SnmpClient) -> list[NeighborInfo]:
         remote = await client.walk(LLDP_REM)
         if not remote:
@@ -318,3 +322,44 @@ class GenericSnmpPlugin(SnmpDiscoveryPlugin):
                 )
             )
         return neighbors
+
+
+CDP_CACHE = "1.3.6.1.4.1.9.9.23.1.2.1.1"  # cdpCacheEntry, index ifIndex.deviceIndex
+IF_NAME = "1.3.6.1.2.1.31.1.1.1.1"
+IF_DESCR = "1.3.6.1.2.1.2.2.1.2"
+_CDP_SERIAL = re.compile(r"\([^)]*\)$")
+
+
+async def cdp_neighbors(client: SnmpClient) -> list[NeighborInfo]:
+    """CISCO-CDP-MIB cache. Local ports come from IF-MIB ifName (or ifDescr)."""
+    rows = await client.walk(CDP_CACHE)
+    if not rows:
+        return []
+    cols = {c: _column(rows, CDP_CACHE, c) for c in (3, 4, 5, 6, 7, 8)}
+    keys = sorted(cols[6].keys() | cols[7].keys())
+    if_indexes = sorted({k[0] for k in keys})
+    names = await client.get(*(f"{IF_NAME}.{i}" for i in if_indexes))
+    missing = [i for i in if_indexes if not text(names.get(f"{IF_NAME}.{i}"))]
+    descrs = await client.get(*(f"{IF_DESCR}.{i}" for i in missing)) if missing else {}
+
+    neighbors = []
+    for key in keys:
+        address = cols[4].get(key)
+        ip = None
+        if cols[3].get(key) == 1 and isinstance(address, bytes) and len(address) == 4:
+            ip = str(ipaddress.IPv4Address(address))
+        device_id = text(cols[6].get(key))
+        if_index = key[0]
+        neighbors.append(
+            NeighborInfo(
+                local_port=text(names.get(f"{IF_NAME}.{if_index}"))
+                or text(descrs.get(f"{IF_DESCR}.{if_index}")),
+                remote_system_name=_CDP_SERIAL.sub("", device_id).strip() if device_id else None,
+                remote_port=text(cols[7].get(key)),
+                remote_management_ip=ip,
+                remote_system_description=text(cols[5].get(key)),
+                remote_platform=text(cols[8].get(key)),
+                protocol="cdp",
+            )
+        )
+    return neighbors

@@ -172,18 +172,21 @@ export function DeviceDetailPage() {
       <HardwareSection deviceId={id} />
 
       <section className="rounded-lg bg-white p-4 shadow">
-        <h2 className="mb-3 font-medium">LLDP neighbours ({neighbors.data?.length ?? 0})</h2>
+        <div className="mb-3 flex items-baseline justify-between">
+          <h2 className="font-medium">Neighbours ({neighbors.data?.length ?? 0})</h2>
+          <Link to="/topology" className="text-sm text-sky-700 hover:underline">View on the topology map →</Link>
+        </div>
         <table className="w-full text-sm">
           <thead className="text-left text-slate-500">
             <tr>
-              {["Local port", "Neighbour", "Remote port", "Management IP", "Chassis ID"].map((h) => (
+              {["Local port", "Neighbour", "Remote port", "Management IP", "Platform / chassis ID", "Via"].map((h) => (
                 <th key={h} className="py-1 font-medium">{h}</th>
               ))}
             </tr>
           </thead>
           <tbody>
             {neighbors.data?.length === 0 && (
-              <tr><td colSpan={5} className="py-3 text-slate-500">No neighbours found (yet).</td></tr>
+              <tr><td colSpan={6} className="py-3 text-slate-500">No neighbours found (yet).</td></tr>
             )}
             {neighbors.data?.map((n) => (
               <tr key={n.id} className="border-t">
@@ -199,7 +202,8 @@ export function DeviceDetailPage() {
                 </td>
                 <td className="py-1.5 font-mono" title={n.remote_port_description ?? undefined}>{n.remote_port ?? "—"}</td>
                 <td className="py-1.5 font-mono">{n.remote_management_ip ?? "—"}</td>
-                <td className="py-1.5 font-mono">{n.remote_chassis_id ?? "—"}</td>
+                <td className="py-1.5 font-mono">{n.remote_platform ?? n.remote_chassis_id ?? "—"}</td>
+                <td className="py-1.5 uppercase text-slate-500">{n.protocol}</td>
               </tr>
             ))}
           </tbody>
