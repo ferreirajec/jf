@@ -72,7 +72,7 @@ jobs:
           cd backend && python -m tests.sshsim --host 0.0.0.0 --base-port 2200 > /tmp/sshsim.log 2>&1 &
           for _ in $(seq 1 20); do grep -q "arista_eos" /tmp/sshsim.log && break; sleep 1; done
           cat /tmp/sshsim.log
-      - name: Smoke test (web, API, worker, SNMP and SSH discovery)
+      - name: Smoke test (web, API, worker, SNMP and SSH discovery, firmware pre-check)
         run: |
           # The host, as seen from the worker container, is its network gateway.
           GATEWAY=$(docker inspect "$(docker compose ps -q worker)" \

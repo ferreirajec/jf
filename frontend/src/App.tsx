@@ -5,6 +5,9 @@ import { CredentialsPage } from "./pages/CredentialsPage";
 import { DeviceDetailPage } from "./pages/DeviceDetailPage";
 import { DevicesPage } from "./pages/DevicesPage";
 import { FirmwarePage } from "./pages/FirmwarePage";
+import { JobDetailPage } from "./pages/JobDetailPage";
+import { JobsPage } from "./pages/JobsPage";
+import { NewJobPage } from "./pages/NewJobPage";
 import { LoginPage } from "./pages/LoginPage";
 
 // React Flow is large: load it only when the map is opened.
@@ -18,6 +21,9 @@ export function App() {
         <Route path="/devices" element={<DevicesPage />} />
         <Route path="/devices/:id" element={<DeviceDetailPage />} />
         <Route path="/firmware" element={<FirmwarePage />} />
+        <Route path="/jobs" element={<JobsPage />} />
+        <Route path="/jobs/new" element={<NewJobPage />} />
+        <Route path="/jobs/:id" element={<JobDetailPage />} />
         <Route
           path="/topology"
           element={

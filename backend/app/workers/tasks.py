@@ -9,19 +9,25 @@ from sqlalchemy.pool import NullPool
 from app import models  # noqa: F401
 from app.core.config import get_settings
 from app.discovery.service import run_discovery
-from app.models import Device, DiscoveryRun, RunStatus
+from app.jobs.service import dispatch_due, run_job
+from app.models import Device, DiscoveryRun, JobTarget, RunStatus, TargetStatus
 from app.workers.celery_app import celery_app
 
 logger = structlog.get_logger("dcm.worker")
 
 
-def _run(coro_factory):
-    """Run async code from a Celery task with an engine bound to this event loop."""
+def _run(coro_factory, *, factory: bool = False):
+    """Run async code from a Celery task with an engine bound to this event loop. The
+    coroutine gets a session, or with ``factory=True`` the session maker (a job opens
+    one session per device it works on)."""
 
     async def runner():
         engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
         try:
-            async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+            maker = async_sessionmaker(engine, expire_on_commit=False)
+            if factory:
+                return await coro_factory(maker)
+            async with maker() as db:
                 return await coro_factory(db)
         finally:
             await engine.dispose()
@@ -45,11 +51,16 @@ async def _queue_stale(db) -> int:
     active = select(DiscoveryRun.device_id).where(
         DiscoveryRun.status.in_([RunStatus.PENDING, RunStatus.RUNNING])
     )
+    # Devices a job is working on (an upgrade may be reloading them).
+    in_job = select(JobTarget.device_id).where(
+        JobTarget.status == TargetStatus.RUNNING, JobTarget.device_id.is_not(None)
+    )
     devices = await db.scalars(
         select(Device).where(
             or_(Device.credential_id.is_not(None), Device.ssh_credential_id.is_not(None)),
             or_(Device.last_discovered_at.is_(None), Device.last_discovered_at < cutoff),
             Device.id.not_in(active),
+            Device.id.not_in(in_job),
         )
     )
     run_ids = []
@@ -79,3 +90,22 @@ def discover_stale_devices() -> int:
     if queued:
         logger.info("scheduled discovery queued", devices=queued)
     return queued
+
+
+# Jobs are acknowledged when received: a job is never run twice. If the worker dies
+# mid-job, the dispatcher sees the heartbeat stop and marks the job failed.
+@celery_app.task(
+    name="dcm.run_job",
+    acks_late=False,
+    time_limit=get_settings().job_time_limit_seconds,
+)
+def run_job_task(job_id: int) -> str | None:
+    return _run(lambda maker: run_job(maker, job_id), factory=True)
+
+
+@celery_app.task(name="dcm.dispatch_jobs")
+def dispatch_jobs() -> int:
+    queued = _run(dispatch_due)
+    if queued:
+        logger.info("jobs queued", jobs=queued)
+    return len(queued)

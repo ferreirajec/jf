@@ -4,6 +4,7 @@ import { FirmwareSection } from "../components/FirmwareSection";
 import { HardwareSection } from "../components/HardwareSection";
 import { HealthBadge } from "../components/HealthBadge";
 import { HealthSection } from "../components/HealthSection";
+import { JobsSection } from "../components/JobsSection";
 import { RunStatusBadge } from "../components/RunStatusBadge";
 import { StatusBadge } from "../components/StatusBadge";
 import { useDiscovery } from "../hooks/useDiscovery";
@@ -168,6 +169,8 @@ export function DeviceDetailPage() {
       <HealthSection deviceId={id} />
 
       <FirmwareSection deviceId={id} />
+
+      <JobsSection deviceId={id} />
 
       <HardwareSection deviceId={id} />
 

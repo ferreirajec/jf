@@ -15,12 +15,14 @@ celery_app.conf.update(
     timezone="UTC",
 )
 
+celery_app.conf.beat_schedule = {
+    # Starts scheduled jobs, expires missed windows, recovers lost or interrupted jobs.
+    "dispatch-jobs": {"task": "dcm.dispatch_jobs", "schedule": 60.0},
+}
 if settings.discovery_interval_minutes > 0:
-    celery_app.conf.beat_schedule = {
-        "rediscover-devices": {
-            "task": "dcm.discover_stale_devices",
-            "schedule": 60.0,  # checks every minute which devices are due
-        }
+    celery_app.conf.beat_schedule["rediscover-devices"] = {
+        "task": "dcm.discover_stale_devices",
+        "schedule": 60.0,  # checks every minute which devices are due
     }
 
 

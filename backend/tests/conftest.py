@@ -39,6 +39,10 @@ def migrated_db():
 async def clean_tables():
     async with engine.begin() as conn:
         for table in (
+            "job_events",
+            "job_targets",
+            "jobs",
+            "firmware_images",
             "health_sensors",
             "topology_positions",
             "firmware_changes",
@@ -155,7 +159,8 @@ def queued_runs(monkeypatch):
 @pytest.fixture(scope="session")
 async def ssh_sim():
     """Fake Cisco IOS / NX-OS / Arista CLIs over SSH. Yields {"ports": {platform: port},
-    "private_key": OpenSSH key accepted for the SSH user}."""
+    "private_key": OpenSSH key accepted for the SSH user, "devices": {platform: SimDevice}}.
+    Reload takes half a second; tests that change a device's state reset it."""
     import asyncssh
 
     from tests import sshsim
@@ -163,10 +168,12 @@ async def ssh_sim():
     key = asyncssh.generate_private_key("ssh-ed25519")
     servers = await sshsim.start(
         authorized_key=key.export_public_key().decode(),
+        reload_seconds=0.5,
     )
     yield {
         "ports": {device.platform: port for device, port, _ in servers},
         "private_key": key.export_private_key().decode(),
+        "devices": {device.platform: device for device, _, _ in servers},
     }
     for _, _, server in servers:
         server.close()

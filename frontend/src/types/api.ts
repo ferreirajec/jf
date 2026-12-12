@@ -281,3 +281,150 @@ export interface Topology {
   edges: TopologyEdge[];
   sites: string[];
 }
+
+// --- jobs and firmware upgrades ---------------------------------------------------------
+
+export const UPGRADE_PLATFORMS = ["cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos"] as const;
+export type UpgradePlatform = (typeof UPGRADE_PLATFORMS)[number];
+
+export interface FirmwareImage {
+  id: number;
+  vendor: string;
+  platform: UpgradePlatform;
+  model_pattern: string | null;
+  version: string;
+  filename: string;
+  source_url: string | null;
+  size_bytes: number | null;
+  md5: string | null;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type FirmwareImageInput = Omit<FirmwareImage, "id" | "created_at" | "updated_at">;
+
+export interface ImageDevice {
+  device_id: number;
+  hostname: string;
+  vendor: string;
+  model: string | null;
+  site: string | null;
+  firmware_version: string | null;
+  ssh_platform: string | null;
+  eligible: boolean;
+  reason: string | null;
+  up_to_date: boolean;
+  busy_job_id: number | null;
+}
+
+export type JobStatus =
+  | "pending-approval"
+  | "scheduled"
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+  | "rejected";
+export const ACTIVE_JOB_STATUSES: JobStatus[] = ["pending-approval", "scheduled", "queued", "running"];
+export type TargetStatus = "pending" | "running" | "succeeded" | "failed" | "skipped" | "cancelled";
+export type JobAction = "approve" | "reject" | "cancel";
+
+export interface UpgradeParams {
+  vendor: string;
+  platform: string;
+  version: string;
+  filename: string;
+  source_url: string | null;
+  size_bytes: number | null;
+  md5: string | null;
+  reload: boolean;
+  copy_vrf: string | null;
+}
+
+export interface Job {
+  id: number;
+  kind: string;
+  name: string;
+  status: JobStatus;
+  dry_run: boolean;
+  params: UpgradeParams;
+  image_id: number | null;
+  concurrency: number;
+  max_failures: number;
+  scheduled_at: string | null;
+  window_end: string | null;
+  comment: string | null;
+  created_by: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  cancel_requested: boolean;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+  target_count: number;
+  target_status: Partial<Record<TargetStatus, number>>;
+  actions: JobAction[];
+}
+
+export interface JobTarget {
+  id: number;
+  device_id: number | null;
+  hostname: string;
+  position: number;
+  status: TargetStatus;
+  step: string | null;
+  message: string | null;
+  version_before: string | null;
+  version_after: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  log: string;
+}
+
+export interface JobEvent {
+  id: number;
+  action: string;
+  detail: string | null;
+  username: string | null;
+  created_at: string;
+}
+
+export interface JobDetail extends Job {
+  targets: JobTarget[];
+  events: JobEvent[];
+}
+
+export interface JobSummary {
+  by_status: Partial<Record<JobStatus, number>>;
+  active: number;
+  awaiting_my_approval: number;
+}
+
+export interface UpgradeJobCreate {
+  image_id: number;
+  device_ids: number[];
+  name?: string | null;
+  reload: boolean;
+  dry_run: boolean;
+  copy_vrf?: string | null;
+  concurrency: number;
+  max_failures: number;
+  scheduled_at?: string | null;
+  window_end?: string | null;
+  comment?: string | null;
+}
+
+export interface DeviceJob {
+  job_id: number;
+  job_name: string;
+  job_status: JobStatus;
+  dry_run: boolean;
+  status: TargetStatus;
+  message: string | null;
+  version_before: string | null;
+  version_after: string | null;
+  created_at: string;
+  finished_at: string | null;
+}

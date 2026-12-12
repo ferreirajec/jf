@@ -21,7 +21,7 @@ Cada pull request corre automaticamente três jobs no separador **Checks** do PR
 |---|---|
 | `backend` | lint, testes em SQLite e em Postgres 16, incluindo descoberta SNMP v2c e v3 contra um agente simulado |
 | `frontend` | TypeScript, testes Vitest e build |
-| `docker compose smoke test` | constrói as imagens, levanta a stack completa e, através do nginx, faz login, gere um dispositivo e corre descobertas reais pelo worker contra os simuladores SNMP e SSH (inventário, saúde, firmware, topologia) |
+| `docker compose smoke test` | constrói as imagens, levanta a stack completa e, através do nginx, faz login, gere um dispositivo e corre descobertas reais pelo worker contra os simuladores SNMP e SSH (inventário, saúde, firmware, topologia) e uma pré-verificação de upgrade de firmware por SSH |
 
 Se um job falhar, abra-o para ver o passo e os logs (o job de compose mostra os logs de todos os
 contentores no fim).
@@ -249,6 +249,85 @@ Na página:
   nós e usar **Save layout** (admin, operator, engineers): a disposição é partilhada por todos.
   **Auto layout** volta a calcular e **Reset saved** esquece a disposição guardada.
 
+## Tarefas e upgrades de firmware
+
+A página **Jobs** coordena os upgrades de firmware. Cada upgrade precisa da aprovação de uma segunda
+pessoa antes de mexer nos equipamentos.
+
+**1. Imagens.** Em **Firmware → Images**, registe cada imagem:
+- fabricante e plataforma;
+- versão, escrita como a descoberta a mostra (`17.12.4`, `10.3(5)`, `4.32.2F`);
+- nome do ficheiro no flash e URL do servidor de ficheiros de onde os equipamentos a copiam
+  (http, https, ftp, sftp, tftp ou scp);
+- opcionalmente, o tamanho, para verificar o espaço livre, e o MD5, para verificar a cópia.
+
+A aplicação não guarda os ficheiros. Os equipamentos vão buscá-los diretamente ao servidor de
+ficheiros.
+
+**2. Pedido.** Há duas formas de pedir um upgrade:
+- **Upgrade** numa linha não conforme da tabela de conformidade, que escolhe já a imagem da versão
+  alvo;
+- **Jobs → New upgrade**, onde escolhe os equipamentos. Só pode escolher os compatíveis: com
+  credencial SSH, do mesmo fabricante e plataforma e com o modelo certo.
+
+Opções do pedido:
+- hora de início e fim da janela de manutenção;
+- quantos equipamentos de cada vez;
+- parar após N falhas;
+- só copiar e preparar o boot, sem reload;
+- VRF da cópia, no NX-OS.
+
+**3. Aprovação (quatro olhos).**
+- Quem aprova ou rejeita: admin, network-engineer ou storage-engineer, mas nunca quem fez o pedido.
+- A rejeição exige um motivo.
+- O menu Jobs mostra quantos pedidos esperam pela sua aprovação.
+- Um **dry run** (só pré-verificações) não precisa de aprovação, porque só lê dos equipamentos.
+- `JOB_REQUIRE_APPROVAL=false` e `JOB_ALLOW_SELF_APPROVAL=true` desligam estas regras, por exemplo
+  num laboratório.
+
+**4. Execução.** O worker liga-se por SSH (Netmiko) a cada equipamento e faz estes passos:
+
+| Passo | Cisco IOS / IOS-XE | Cisco NX-OS | Arista EOS |
+|---|---|---|---|
+| pré-verificações | `show version`, `dir flash:` (espaço, ficheiro já presente) | `dir bootflash:` | `dir flash:` |
+| cópia | `copy <url> flash:<ficheiro>` | `copy <url> bootflash:<ficheiro> [vrf]` | `copy <url> flash:<ficheiro>` |
+| verificação | `verify /md5` | `show file … md5sum` | `verify /md5` |
+| boot | `boot system flash:…` + `write memory` | `boot nxos bootflash:…` + `copy run start` | `boot system flash:…` + `write memory` |
+| reload | `reload` | `reload` | `reload` |
+| pós-verificação | espera que volte e confirma a versão com `show version` | idem | idem |
+
+- Um equipamento que já corre a versão alvo é saltado.
+- Depois do upgrade corre uma descoberta, que atualiza o firmware, o inventário e o histórico de
+  firmware.
+- Enquanto é atualizado, o equipamento fica em `maintenance` e a descoberta periódica não lhe toca.
+- Pode parar um job a correr: o equipamento em curso termina o passo atual e os restantes ficam
+  cancelados. Um cancelamento antes da cópia, do boot ou do reload não chega a mudar nada.
+- A página do job mostra o passo em curso, o registo completo dos comandos de cada equipamento e o
+  histórico de quem pediu, aprovou, rejeitou ou cancelou.
+
+O IOS-XE é suportado em modo *bundle* (`boot system flash:<imagem>`). O modo *install* fica para
+mais tarde.
+
+Tempos de espera (`.env`):
+
+| Variável | Valor por omissão | Para quê |
+|---|---|---|
+| `UPGRADE_COPY_TIMEOUT_SECONDS` | 3600 | duração máxima da cópia |
+| `UPGRADE_RELOAD_WAIT_SECONDS` | 120 | espera antes de voltar a tentar o login |
+| `UPGRADE_POLL_INTERVAL_SECONDS` | 30 | intervalo entre tentativas |
+| `UPGRADE_RELOAD_TIMEOUT_SECONDS` | 1800 | prazo para o equipamento voltar |
+
+O `beat` arranca os jobs agendados à hora marcada e falha os que perderam a janela. Também volta a
+enviar jobs que o worker nunca recebeu e marca como falhados os jobs cujo worker morreu a meio, o que
+se deteta porque o job deixa de dar sinal de vida.
+
+Para experimentar sem equipamentos, o simulador SSH (`python -m tests.sshsim`) também imita um
+upgrade:
+- o servidor de ficheiros oferece `cat9k_iosxe.17.12.04.SPA.bin` (IOS, 17.12.4),
+  `nxos64-cs.10.3.5.M.bin` (NX-OS, 10.3(5)) e `EOS-4.32.2F.swi` (EOS, 4.32.2F), com qualquer URL;
+- o MD5 é o MD5 do nome do ficheiro;
+- depois do reload, o equipamento fica 2 s indisponível e volta com a versão nova.
+
 ## Migrações (Alembic)
 
 O esquema da base de dados é gerido por migrações em `backend/alembic/versions`. No Docker são
@@ -277,7 +356,8 @@ correlacionar pedidos entre serviços. `LOG_FORMAT=console` dá uma saída legí
 backend/    FastAPI, SQLAlchemy 2 (async), Alembic, structlog, Celery, pysnmp, testes pytest
   app/plugins/     sistema de plugins e plugins por fabricante
   app/discovery/   cliente SNMP e serviço de descoberta
-  app/workers/     tarefas Celery (descoberta e redescoberta periódica)
+  app/jobs/        jobs, aprovações e upgrades de firmware por SSH
+  app/workers/     tarefas Celery (descoberta, redescoberta periódica, jobs)
 frontend/   React 18, TypeScript, Vite, Tailwind, TanStack Query, Zustand
 scripts/    smoke-test.sh
 .github/    CI (lint, testes SQLite e Postgres, build, smoke test com docker compose)
@@ -306,6 +386,12 @@ scripts/    smoke-test.sh
 | GET | `/api/v1/firmware/compliance` | autenticado (filtros: `status`, `baseline_id`) |
 | GET | `/api/v1/firmware/baselines` | autenticado |
 | POST/PATCH/DELETE | `/api/v1/firmware/baselines[/{id}]` | admin, network-engineer, storage-engineer |
+| GET | `/api/v1/firmware/images`, `/firmware/images/{id}/devices` | autenticado |
+| POST/PATCH/DELETE | `/api/v1/firmware/images[/{id}]` | admin, network-engineer, storage-engineer |
+| GET | `/api/v1/jobs` (filtros: `status`, `active`, `device_id`), `/jobs/summary`, `/jobs/{id}`, `/devices/{id}/jobs` | autenticado |
+| POST | `/api/v1/jobs/firmware-upgrade` | admin, operator, engineers, automation |
+| POST | `/api/v1/jobs/{id}/approve`, `/jobs/{id}/reject` | admin, network-engineer, storage-engineer (nunca quem pediu) |
+| POST | `/api/v1/jobs/{id}/cancel` | quem pediu, admin, engineers |
 | GET | `/api/v1/health`, `/health/live`, `/health/ready` | público |
 
 ## Roadmap
@@ -316,7 +402,7 @@ scripts/    smoke-test.sh
 4. ~~Inventário físico (módulos, PSUs, transceivers) e conformidade de firmware~~
 5. ~~Descoberta por SSH (Netmiko/TextFSM) e estado de saúde (fontes, ventoinhas, temperatura)~~
 6. ~~Topologia (LLDP/CDP, React Flow)~~
-7. Orquestração de jobs e upgrades de firmware com aprovações
+7. ~~Orquestração de jobs e upgrades de firmware com aprovações~~
 8. Provisionamento de storage
 9. Compliance, auditoria, Vault, LDAP/OIDC
 10. HTTPS, Helm, Prometheus/Grafana
