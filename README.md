@@ -3,11 +3,12 @@
 Plataforma de gestão de infraestrutura de datacenter: descoberta e inventário de equipamentos,
 topologia, orquestração de firmware, provisionamento de storage e compliance.
 
-Estado atual: **fase 4**. Inclui autenticação com JWT e RBAC, inventário de dispositivos,
-descoberta automática por SNMP v2c e v3 (sistema, vizinhos LLDP e **inventário físico**: chassis,
-módulos, fontes, ventoinhas e transceivers), **conformidade de firmware** com baselines e histórico
-de versões, um sistema de plugins por fabricante, tarefas em segundo plano (Celery), migrações
-Alembic e logs JSON.
+Estado atual: **fase 8**. Inclui autenticação com JWT e RBAC, inventário de dispositivos,
+descoberta automática por SNMP v2c e v3, por SSH (CLI) e pela API REST dos arrays de storage
+(NetApp ONTAP), inventário físico, conformidade de firmware, estado de saúde, topologia, jobs com
+aprovação a quatro olhos para upgrades de firmware e **provisionamento de storage** (criar,
+redimensionar e apagar volumes NFS/iSCSI), tarefas em segundo plano (Celery), migrações Alembic e
+logs JSON.
 
 ## Como testar
 
@@ -350,6 +351,69 @@ correlacionar pedidos entre serviços. `LOG_FORMAT=console` dá uma saída legí
 {"method": "POST", "path": "/api/v1/devices", "status": 201, "duration_ms": 13.3, "event": "request", "request_id": "demo-42", "level": "info", "logger": "dcm.http", "timestamp": "2026-12-11T18:32:39.996691Z"}
 ```
 
+## Storage (NetApp ONTAP)
+
+A página **Storage** mostra a capacidade dos arrays e permite pedir alterações de volumes, que
+correm como jobs com a mesma aprovação a quatro olhos dos upgrades.
+
+**1. Ligar o array.**
+- Em **Credentials**, crie uma credencial do tipo **API** com um utilizador da API REST do ONTAP
+  (ONTAP 9.6 ou mais recente). A password é guardada cifrada.
+- Crie o equipamento (tipo `storage`) com o IP de gestão do cluster e escolha essa credencial em
+  **API credential**. A porta por omissão é 443.
+- **Verify TLS certificate** está ligado por omissão. Desligue-o só se o array usar um certificado
+  autoassinado e confiar na rede de gestão.
+- **Discover now** lê pela API o cluster (nome, versão, nós, modelo e número de série), os
+  agregados, as SVMs e os protocolos ativos, os volumes e os LUNs com os seus igroups.
+
+**2. Ver.** A página Storage mostra:
+- a capacidade física, livre e provisionada de todos os arrays;
+- os agregados, com uma barra de ocupação e uma linha no limite de provisionamento;
+- as SVMs, os volumes (com export NFS ou número de LUNs) e os LUNs.
+
+A página de cada equipamento também tem uma secção Storage com os agregados.
+
+**3. Pedir uma alteração.** Quem pode pedir: admin, operator, engineers e automation.
+
+| Operação | O que faz no array |
+|---|---|
+| **Provision volume**, NFS | cria a export policy `<volume>_export` com os clientes indicados e o volume montado em `/<volume>` |
+| **Provision volume**, iSCSI | cria o volume, um LUN `/vol/<volume>/lun0` (por omissão 90% do volume), o igroup `<volume>_ig` com os IQN indicados e o mapeamento |
+| **Provision volume**, nenhum | só o volume |
+| **Resize** | muda o tamanho, para cima ou para baixo, mas nunca abaixo do espaço usado |
+| **Delete** | desmapeia e apaga os LUNs, desmonta, põe offline e apaga o volume; depois remove o igroup e a export policy `<volume>_ig` / `<volume>_export` se mais nada os usar |
+
+**4. Verificações.**
+- No pedido, contra o último inventário:
+  - nome válido e ainda não usado;
+  - SVM a correr e com o protocolo ativo;
+  - agregado com espaço livre;
+  - nunca o volume raiz de uma SVM;
+  - um só job ativo por volume.
+- No worker, de novo contra o array, antes de mudar alguma coisa. Por exemplo, recusa um agregado
+  que ficaria acima de `STORAGE_MAX_POOL_USAGE_PERCENT` (90% por omissão).
+- Um **dry run** corre só estas verificações e não precisa de aprovação.
+- Um pedido para apagar exige escrever o nome do volume.
+
+**5. Execução.**
+- O registo do job mostra cada pedido à API que altera o array (método, caminho e corpo).
+- As operações assíncronas do ONTAP são acompanhadas até terminarem.
+- No fim, uma descoberta atualiza o inventário. Também corre se uma falha deixou parte da alteração
+  feita.
+- Parar um job antes da alteração não muda nada no array.
+
+Para experimentar sem array, o simulador ONTAP imita a API REST por HTTPS, com um certificado
+autoassinado:
+
+```bash
+cd backend && python -m tests.ontapsim --port 8443
+# cluster ontap-lab (2 nós AFF-A250, ONTAP 9.14.1), agregados aggr1_n1 e aggr1_n2,
+# SVMs svm_nfs, svm_san e svm_old (parada); utilizador admin, password netapp123!
+```
+
+Crie o equipamento com IP `127.0.0.1` (ou o IP da máquina, se a aplicação correr em Docker), porta
+API `8443` e **Verify TLS certificate** desligado.
+
 ## Estrutura
 
 ```
@@ -357,6 +421,7 @@ backend/    FastAPI, SQLAlchemy 2 (async), Alembic, structlog, Celery, pysnmp, t
   app/plugins/     sistema de plugins e plugins por fabricante
   app/discovery/   cliente SNMP e serviço de descoberta
   app/jobs/        jobs, aprovações e upgrades de firmware por SSH
+  app/storage/     cliente REST do ONTAP, inventário de storage e jobs de provisionamento
   app/workers/     tarefas Celery (descoberta, redescoberta periódica, jobs)
 frontend/   React 18, TypeScript, Vite, Tailwind, TanStack Query, Zustand
 scripts/    smoke-test.sh
@@ -373,7 +438,7 @@ scripts/    smoke-test.sh
 | POST | `/api/v1/auth/users` | admin |
 | GET | `/api/v1/devices` | autenticado (filtros: `search`, `vendor`, `device_type`, `status`, `health`) |
 | GET | `/api/v1/devices/health-summary`, `/devices/{id}/health` | autenticado |
-| GET | `/api/v1/devices/ssh-platforms` | autenticado |
+| GET | `/api/v1/devices/ssh-platforms`, `/devices/api-platforms` | autenticado |
 | GET | `/api/v1/topology` | autenticado (filtros: `site`, `external=false`) |
 | PUT/DELETE | `/api/v1/topology/positions` | admin, operator, network-engineer, storage-engineer |
 | POST/PATCH/DELETE | `/api/v1/devices[/{id}]` | admin, operator, network-engineer, storage-engineer |
@@ -390,6 +455,8 @@ scripts/    smoke-test.sh
 | POST/PATCH/DELETE | `/api/v1/firmware/images[/{id}]` | admin, network-engineer, storage-engineer |
 | GET | `/api/v1/jobs` (filtros: `status`, `active`, `device_id`), `/jobs/summary`, `/jobs/{id}`, `/devices/{id}/jobs` | autenticado |
 | POST | `/api/v1/jobs/firmware-upgrade` | admin, operator, engineers, automation |
+| GET | `/api/v1/storage/summary`, `/storage/systems/{id}`, `/storage/volumes` (filtros: `device_id`, `search`) | autenticado |
+| POST | `/api/v1/jobs/storage` | admin, operator, engineers, automation |
 | POST | `/api/v1/jobs/{id}/approve`, `/jobs/{id}/reject` | admin, network-engineer, storage-engineer (nunca quem pediu) |
 | POST | `/api/v1/jobs/{id}/cancel` | quem pediu, admin, engineers |
 | GET | `/api/v1/health`, `/health/live`, `/health/ready` | público |
@@ -403,6 +470,6 @@ scripts/    smoke-test.sh
 5. ~~Descoberta por SSH (Netmiko/TextFSM) e estado de saúde (fontes, ventoinhas, temperatura)~~
 6. ~~Topologia (LLDP/CDP, React Flow)~~
 7. ~~Orquestração de jobs e upgrades de firmware com aprovações~~
-8. Provisionamento de storage
+8. ~~Provisionamento de storage (NetApp ONTAP)~~
 9. Compliance, auditoria, Vault, LDAP/OIDC
 10. HTTPS, Helm, Prometheus/Grafana

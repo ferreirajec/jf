@@ -52,8 +52,8 @@ function SystemCard({
             <UsageBar used={s.used_bytes} size={s.size_bytes} limit={limit} />
           </div>
           <div className="mt-1 text-xs text-slate-600">
-            {formatCapacity(s.used_bytes)} of {formatCapacity(s.size_bytes)} · {s.volume_count} volumes · {s.lun_count}{" "}
-            LUNs
+            {formatCapacity(s.used_bytes)} of {formatCapacity(s.size_bytes)} · {plural(s.volume_count, "volume")} ·{" "}
+            {plural(s.lun_count, "LUN")}
           </div>
         </>
       ) : (
@@ -348,7 +348,11 @@ export function StoragePage() {
               s.size_bytes ? `${Math.round((s.provisioned_bytes / s.size_bytes) * 100)}% of the capacity` : undefined
             }
           />
-          <Card label="Volumes / LUNs" value={`${s.volume_count} / ${s.lun_count}`} sub={`${systems.length} ${systems.length === 1 ? "array" : "arrays"}`} />
+          <Card
+            label="Volumes / LUNs"
+            value={`${s.volume_count} / ${s.lun_count}`}
+            sub={`${systems.length} ${systems.length === 1 ? "array" : "arrays"}`}
+          />
           <Card
             label="Active storage jobs"
             value={s.active_jobs}
