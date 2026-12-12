@@ -92,8 +92,10 @@ export function NewJobPage() {
         <Link to="/jobs" className="text-sm text-sky-700 hover:underline">← Jobs</Link>
         <h1 className="text-xl font-semibold">New firmware upgrade</h1>
         <p className="text-sm text-slate-500">
-          Each device is upgraded over SSH: pre-checks, copy and MD5 check, boot image, reload, and a check of the version
-          it comes back with. Devices are upgraded {concurrency === 1 ? "one at a time" : `${concurrency} at a time`}.
+          {image?.platform === "netapp_ontap"
+            ? "Each cluster is updated through the ONTAP REST API: pre-checks, package download, ONTAP's update checks, then an automated non-disruptive update node by node (takeover and giveback), and a check of the version every node runs."
+            : "Each device is upgraded over SSH: pre-checks, copy and MD5 check, boot image, reload, and a check of the version it comes back with."}{" "}
+          Devices are upgraded {concurrency === 1 ? "one at a time" : `${concurrency} at a time`}.
         </p>
       </div>
 
@@ -179,7 +181,9 @@ export function NewJobPage() {
             </label>
             <label className={`flex items-center gap-2 ${dryRun ? "text-slate-400" : ""}`}>
               <input type="checkbox" checked={reload} disabled={dryRun} onChange={(e) => setReload(e.target.checked)} />
-              Reload to activate (off: copy and set the boot image only)
+              {image.platform === "netapp_ontap"
+                ? "Start the update (off: download the package and run the checks only)"
+                : "Reload to activate (off: copy and set the boot image only)"}
             </label>
           </div>
           <div className="grid grid-cols-4 gap-3">

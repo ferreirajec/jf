@@ -299,7 +299,7 @@ export interface Topology {
 
 // --- jobs and firmware upgrades ---------------------------------------------------------
 
-export const UPGRADE_PLATFORMS = ["cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos"] as const;
+export const UPGRADE_PLATFORMS = ["cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos", "netapp_ontap"] as const;
 export type UpgradePlatform = (typeof UPGRADE_PLATFORMS)[number];
 
 export interface FirmwareImage {

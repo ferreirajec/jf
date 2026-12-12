@@ -66,3 +66,12 @@ export const STEP_LABELS: Record<string, string> = {
   waiting: "waiting for the device",
   "post-checks": "post-checks",
 };
+
+/** ONTAP updates (through the API) use the same step names with other meanings. */
+export const ONTAP_STEP_LABELS: Record<string, string> = {
+  "pre-checks": "pre-checks",
+  copy: "downloading the package",
+  verify: "running ONTAP's update checks",
+  upgrade: "updating the nodes",
+  "post-checks": "post-checks",
+};

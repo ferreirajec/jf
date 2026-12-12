@@ -4,7 +4,7 @@ import { JobStatusBadge } from "../components/JobStatusBadge";
 import { api } from "../services/api";
 import { ACTIVE_JOB_STATUSES, type JobAction, type JobDetail } from "../types/api";
 import { formatDate } from "../utils/format";
-import { STEP_LABELS, formatBytes, progressText } from "../utils/jobs";
+import { ONTAP_STEP_LABELS, STEP_LABELS, formatBytes, progressText } from "../utils/jobs";
 import { STORAGE_STEP_LABELS, formatCapacity } from "../utils/storage";
 
 const OPERATION_LABELS: Record<string, string> = {
@@ -62,7 +62,8 @@ export function JobDetailPage() {
   const j = job.data;
   const p = j.params;
   const storage = j.kind === "storage-provision";
-  const steps = storage ? STORAGE_STEP_LABELS : STEP_LABELS;
+  const ontap = p.platform === "netapp_ontap";
+  const steps = storage ? STORAGE_STEP_LABELS : ontap ? ONTAP_STEP_LABELS : STEP_LABELS;
 
   function onAction(action: JobAction) {
     if (action === "reject") {
@@ -155,7 +156,10 @@ export function JobDetailPage() {
             <Info label="Size" value={formatBytes(p.size_bytes)} />
             <Info label="MD5" value={p.md5} mono />
             <Info label="Source" value={p.source_url ?? "already on the devices"} mono />
-            <Info label="Reload" value={j.dry_run ? "no (dry run)" : p.reload ? "yes" : "no, staged only"} />
+            <Info
+              label={ontap ? "Update" : "Reload"}
+              value={j.dry_run ? "no (dry run)" : p.reload ? "yes" : ontap ? "no, download and checks only" : "no, staged only"}
+            />
             <Info label="Devices at a time" value={j.concurrency} />
             <Info label="Stop after failures" value={j.max_failures || "never"} />
             <Info label="Requested" value={`${j.created_by ?? "—"} · ${formatDate(j.created_at)}`} />
@@ -179,7 +183,7 @@ export function JobDetailPage() {
         </div>
         <div className="space-y-2">
           {j.targets.map((t) => (
-            <details key={t.id} className="rounded border border-slate-200" open={storage || t.status === "running" || t.status === "failed"}>
+            <details key={t.id} className="rounded border border-slate-200" open={j.targets.length === 1 || t.status === "running" || t.status === "failed"}>
               <summary className="flex cursor-pointer flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 text-sm">
                 <span className="w-40 font-medium">
                   {t.device_id ? (
