@@ -143,6 +143,18 @@ async def _check(db: AsyncSession, req: StorageRequest) -> None:
                     f"Volume {req.name} holds {gib(volume.used_bytes)}; "
                     f"it cannot shrink to {gib(req.size_bytes)}",
                 )
+    upgrade = await db.scalar(
+        select(Job.id)
+        .join(JobTarget, JobTarget.job_id == Job.id)
+        .where(
+            Job.kind == JobKind.FIRMWARE_UPGRADE,
+            Job.status.in_(ACTIVE_JOB_STATUSES),
+            JobTarget.device_id == device.id,
+        )
+        .limit(1)
+    )
+    if upgrade:
+        raise JobError(409, f"{device.hostname} is in active upgrade job {upgrade}")
     # Two active jobs on the same volume would race each other.
     active = await db.scalars(
         select(Job)

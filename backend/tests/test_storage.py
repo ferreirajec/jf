@@ -192,7 +192,7 @@ async def test_discovery_over_the_api(client, admin_headers, ontap_sim):
     assert d["status"] == "online"
     assert d["vendor"] == "NetApp"
     assert d["model"] == "AFF-A250"
-    assert d["firmware_version"] == "9.14.1"
+    assert d["firmware_version"] == "9.14.1P3"
     assert d["sys_name"] == "ontap-lab"
     assert d["serial_number"] == "721948000121"
 

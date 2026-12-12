@@ -124,7 +124,7 @@ async def image_devices(db: DbSession, _: CurrentUser, image_id: int) -> list[Im
                 model=device.model,
                 site=device.site,
                 firmware_version=device.firmware_version,
-                ssh_platform=device.ssh_platform,
+                ssh_platform=service.device_platform(device, image.platform),
                 eligible=reason is None and device.id not in busy,
                 reason=reason
                 or (f"in active job {busy[device.id]}" if device.id in busy else None),

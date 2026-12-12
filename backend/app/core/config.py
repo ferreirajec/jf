@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     upgrade_reload_wait_seconds: int = 120  # before trying to log in again
     upgrade_poll_interval_seconds: int = 30
     upgrade_reload_timeout_seconds: int = 1800  # until the device must be back
+    ontap_update_timeout_seconds: int = 5 * 3600  # ONTAP rolling update, all nodes
     storage_max_pool_usage_percent: float = 90  # refuse to fill an aggregate beyond this
 
     # Initial admin, created on startup when no user exists yet.

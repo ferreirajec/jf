@@ -188,8 +188,11 @@ DRIVERS: dict[str, type[Driver]] = {
 }
 
 
+API_UPGRADE_PLATFORMS = ("netapp_ontap",)  # through the array API: app/storage/upgrade.py
+
+
 def upgrade_platforms() -> list[str]:
-    return list(DRIVERS)
+    return [*DRIVERS, *API_UPGRADE_PLATFORMS]
 
 
 # --- the flow ---------------------------------------------------------------------------

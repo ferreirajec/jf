@@ -5,7 +5,10 @@ certificate. Used by the tests and by the CI smoke test.
 
 Login ``admin`` / ``netapp123!``. It answers the calls the DataCenter Manager makes:
 cluster, nodes, aggregates, SVMs, volumes, LUNs, export policies, igroups and LUN maps,
-with asynchronous jobs for volume changes (``running`` on the first poll).
+with asynchronous jobs for volume changes (``running`` on the first poll), and the software
+update of the cluster: package download, update checks and a rolling update node by node.
+
+Packages it can "download" (any URL ending in the file name): see ``PACKAGES``.
 """
 
 from __future__ import annotations
@@ -33,6 +36,38 @@ PASSWORD = "netapp123!"
 GIB = 1024**3
 TIB = 1024**4
 PROTOCOLS = ("nfs", "cifs", "iscsi", "fcp", "nvme")
+START_VERSION = "9.14.1P3"
+# File name on the web server -> the ONTAP version inside.
+PACKAGES = {
+    "9151_q_image.tgz": "9.15.1",
+    "9141P6_q_image.tgz": "9.14.1P6",
+    "9131P8_q_image.tgz": "9.13.1P8",
+}
+MANUAL_CHECKS = {
+    "update_check": "Manual checks",
+    "status": "warning",
+    "issue": {"message": "Manual validation checks need to be performed."},
+    "action": {"message": "Refer to the Upgrade Advisor plan for the checks to perform."},
+}
+
+
+def version_key(version: str) -> tuple[int, ...]:
+    """9.14.1P3 -> (9, 14, 1, 3); 9.15.1 -> (9, 15, 1, 0)."""
+    import re
+
+    parts = [int(n) for n in re.findall(r"\d+", version.split("P")[0])][:3]
+    patch = re.search(r"P(\d+)", version)
+    return (*parts, int(patch.group(1)) if patch else 0)
+
+
+def release(version: str) -> dict:
+    g, ma, mi, _ = version_key(version)
+    return {
+        "full": f"NetApp Release {version}: Thu Mar 07 11:22:33 UTC 2024",
+        "generation": g,
+        "major": ma,
+        "minor": mi,
+    }
 
 
 def _uuid() -> str:
@@ -58,6 +93,12 @@ class OntapError(Exception):
 class State:
     page_size: int = 100
     fail_next_job: str | None = None  # message of the next job failure (tests)
+    seconds_per_node: float = 0.5  # how long the update of one node takes
+    fail_update_on_node: int | None = None  # tests: the update pauses on this node (1-based)
+    validation_error: str | None = None  # tests: the update checks report this error
+    packages: list[dict] = field(default_factory=list)
+    update: dict | None = None  # the update in progress or finished
+    last_validation: list[dict] = field(default_factory=list)
     cluster: dict = field(default_factory=dict)
     nodes: list[dict] = field(default_factory=list)
     aggregates: dict[str, dict] = field(default_factory=dict)
@@ -75,16 +116,16 @@ class State:
 
     def reset(self) -> None:
         self.fail_next_job = None
+        self.fail_update_on_node = None
+        self.validation_error = None
         self.requests = []
+        self.packages = [{"version": START_VERSION, "create_time": "2024-03-10T09:00:00Z"}]
+        self.update = None
+        self.last_validation = []
         self.cluster = {
             "name": "ontap-lab",
             "uuid": "0b1c2d3e-4f50-11ee-9a6b-00a098d39e12",
-            "version": {
-                "full": "NetApp Release 9.14.1P3: Thu Mar 07 11:22:33 UTC 2024",
-                "generation": 9,
-                "major": 14,
-                "minor": 1,
-            },
+            "version": release(START_VERSION),
         }
         self.nodes = [
             {
@@ -94,6 +135,7 @@ class State:
                 "serial_number": f"72194800012{n}",
                 "uptime": 3_888_000,
                 "state": "up",
+                "version": release(START_VERSION),
             }
             for n in (1, 2)
         ]
@@ -286,6 +328,123 @@ class State:
         self.jobs[u] = {"uuid": u, "state": state, "message": message, "polls": 0}
         return {"job": {"uuid": u, "_links": {"self": {"href": f"/api/cluster/jobs/{u}"}}}}
 
+    # --- software update --------------------------------------------------------
+
+    @property
+    def version(self) -> str:
+        return self.cluster["version"]["full"].split()[2].rstrip(":")
+
+    def download(self, url: str) -> None:
+        name = url.rstrip("/").rsplit("/", 1)[-1]
+        version = PACKAGES.get(name)
+        if version is None:
+            raise OntapError(400, f"Failed to download {url}: HTTP 404 Not Found", "10551382")
+        if not any(p["version"] == version for p in self.packages):
+            self.packages.append(
+                {"version": version, "create_time": dt.datetime.now(dt.UTC).isoformat()}
+            )
+
+    def validate(self, version: str) -> list[dict]:
+        if not any(p["version"] == version for p in self.packages):
+            raise OntapError(
+                400, f'Package "{version}" is not in the package repository.', "10551324"
+            )
+        results = [MANUAL_CHECKS]
+        if version_key(version) <= version_key(self.version):
+            results.append(
+                {
+                    "update_check": "Version check",
+                    "status": "error",
+                    "issue": {"message": f"Cannot update from {self.version} to {version}."},
+                    "action": {
+                        "message": "Choose a later version; reverting is a separate procedure."
+                    },
+                }
+            )
+        if self.validation_error:
+            results.append(
+                {
+                    "update_check": "Aggregate status",
+                    "status": "error",
+                    "issue": {"message": self.validation_error},
+                    "action": {"message": "Fix the issue and run the checks again."},
+                }
+            )
+        return results
+
+    def start_update(self, version: str) -> None:
+        if self.update and self.update["state"] in (
+            "in_progress",
+            "paused_by_user",
+            "paused_on_error",
+        ):
+            raise OntapError(409, "An update is already in progress.", "10551371")
+        results = self.validate(version)
+        if any(r["status"] == "error" for r in results):
+            raise OntapError(
+                400,
+                "Validation failed: "
+                + "; ".join(r["issue"]["message"] for r in results if r["status"] == "error"),
+                "10551331",
+            )
+        self.update = {
+            "target": version,
+            "started": time.monotonic(),
+            "state": "in_progress",
+            "results": results,
+            "error": None,
+        }
+
+    def software(self) -> dict:
+        """GET /api/cluster/software, advancing the update by the time elapsed."""
+        u = self.update
+        details, status = [], []
+        if u and u["state"] == "in_progress":
+            done = int((time.monotonic() - u["started"]) / self.seconds_per_node)
+            for number, node in enumerate(self.nodes, start=1):
+                if number <= done and node["version"]["full"].split()[2].rstrip(":") != u["target"]:
+                    if self.fail_update_on_node == number:
+                        u["state"] = "paused_on_error"
+                        u["error"] = (
+                            f"Node {node['name']}: the takeover was vetoed by the partner "
+                            "(disk inventory mismatch)."
+                        )
+                        break
+                    node["version"] = release(u["target"])
+            if u["state"] == "in_progress" and all(
+                n["version"]["full"].split()[2].rstrip(":") == u["target"] for n in self.nodes
+            ):
+                u["state"] = "completed"
+                self.cluster["version"] = release(u["target"])
+        if u:
+            for node in self.nodes:
+                current = node["version"]["full"].split()[2].rstrip(":")
+                details.append(
+                    {
+                        "node": {"name": node["name"]},
+                        "phase": "Data ONTAP updates",
+                        "state": "completed"
+                        if current == u["target"]
+                        else ("failed" if u["state"] == "paused_on_error" else "in_progress"),
+                    }
+                )
+            if u["error"]:
+                status.append(
+                    {"name": "do-update", "state": "failed", "issue": [{"message": u["error"]}]}
+                )
+        return {
+            "version": self.version,
+            "pending_version": u["target"] if u and u["state"] != "completed" else None,
+            "state": u["state"] if u else "completed",
+            "nodes": [
+                {"name": n["name"], "version": n["version"]["full"].split()[2].rstrip(":")}
+                for n in self.nodes
+            ],
+            "update_details": details,
+            "status_details": status,
+            "validation_results": self.last_validation,
+        }
+
     def lun_records(self) -> list[dict]:
         out = []
         for lun in self.luns.values():
@@ -345,6 +504,45 @@ def build_app(state: State) -> FastAPI:
     @app.get("/api/cluster/nodes")
     async def nodes(request: Request):
         return _collection(state, request, state.nodes)
+
+    @app.get("/api/cluster/software")
+    async def software():
+        return state.software()
+
+    @app.patch("/api/cluster/software", status_code=202)
+    async def patch_software(request: Request):
+        action = request.query_params.get("action")
+        if action:
+            u = state.update
+            if not u or u["state"] not in ("in_progress", "paused_by_user", "paused_on_error"):
+                raise OntapError(400, "No update is in progress.", "10551373")
+            if action == "pause":
+                state.software()  # bring the nodes up to date first
+                u["state"] = "paused_by_user"
+            elif action == "resume":
+                u["state"], u["error"] = "in_progress", None
+                u["started"] = time.monotonic()
+            elif action == "cancel":
+                u["state"] = "canceled"
+            return {}
+        body = await request.json()
+        version = body.get("version")
+        if request.query_params.get("validate_only") == "true":
+
+            def check():
+                state.last_validation = state.validate(version)
+
+            return state.job(check)
+        return state.job(lambda: state.start_update(version))
+
+    @app.get("/api/cluster/software/packages")
+    async def packages(request: Request):
+        return _collection(state, request, state.packages)
+
+    @app.post("/api/cluster/software/download", status_code=202)
+    async def download(request: Request):
+        body = await request.json()
+        return state.job(lambda: state.download(body.get("url", "")))
 
     @app.get("/api/cluster/jobs/{uuid}")
     async def job(uuid: str):
@@ -628,7 +826,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8443)
+    parser.add_argument(
+        "--seconds-per-node", type=float, default=5, help="duration of the update of one node"
+    )
     args = parser.parse_args()
     running = start(args.host, args.port)
+    running.state.seconds_per_node = args.seconds_per_node
     print(f"ONTAP simulator listening on https://{args.host}:{running.port}", flush=True)
     running.thread.join()
