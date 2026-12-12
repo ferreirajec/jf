@@ -24,6 +24,12 @@ if settings.discovery_interval_minutes > 0:
         "task": "dcm.discover_stale_devices",
         "schedule": 60.0,  # checks every minute which devices are due
     }
+if settings.alert_evaluation_seconds > 0:
+    # Raises and resolves alerts, and sends them to the notification channels.
+    celery_app.conf.beat_schedule["evaluate-alerts"] = {
+        "task": "dcm.evaluate_alerts",
+        "schedule": float(settings.alert_evaluation_seconds),
+    }
 
 
 @setup_logging.connect

@@ -1,5 +1,11 @@
 import { useAuth } from "../store/auth";
 import type {
+  Alert,
+  AlertEvaluation,
+  AlertList,
+  AlertSummary,
+  ChannelWrite,
+  NotificationChannel,
   ReadinessReport,
   Baseline,
   BaselineInput,
@@ -183,6 +189,26 @@ export const api = {
     if (params.search) qs.set("search", params.search);
     return request<StorageVolume[]>(`/storage/volumes?${qs}`);
   },
+  listAlerts: (params: { status?: string; category?: string; deviceId?: number; limit?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.status) qs.set("status", params.status);
+    if (params.category) qs.set("category", params.category);
+    if (params.deviceId) qs.set("device_id", String(params.deviceId));
+    qs.set("limit", String(params.limit ?? 200));
+    return request<AlertList>(`/alerts?${qs}`);
+  },
+  alertSummary: () => request<AlertSummary>("/alerts/summary"),
+  acknowledgeAlert: (id: number) => request<Alert>(`/alerts/${id}/acknowledge`, { method: "POST" }),
+  resolveAlert: (id: number) => request<Alert>(`/alerts/${id}/resolve`, { method: "POST" }),
+  evaluateAlerts: () => request<AlertEvaluation>("/alerts/evaluate", { method: "POST" }),
+  listChannels: () => request<NotificationChannel[]>("/notification-channels"),
+  createChannel: (body: ChannelWrite) =>
+    request<NotificationChannel>("/notification-channels", { method: "POST", body: JSON.stringify(body) }),
+  updateChannel: (id: number, body: ChannelWrite) =>
+    request<NotificationChannel>(`/notification-channels/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteChannel: (id: number) => request<void>(`/notification-channels/${id}`, { method: "DELETE" }),
+  testChannel: (id: number) =>
+    request<{ ok: boolean; error: string | null }>(`/notification-channels/${id}/test`, { method: "POST" }),
   storageReadiness: (deviceId: number) =>
     request<ReadinessReport>(`/storage/systems/${deviceId}/readiness`, { method: "POST" }),
   createStorageJob: (body: StorageJobCreate) =>

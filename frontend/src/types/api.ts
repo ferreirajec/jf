@@ -584,3 +584,79 @@ export interface StorageJobCreate {
   window_end?: string | null;
   comment?: string | null;
 }
+
+export type AlertSeverity = "info" | "warning" | "critical";
+export type AlertCategory = "compliance" | "health" | "reachability" | "capacity" | "job";
+export type AlertStatus = "open" | "acknowledged" | "resolved";
+export const ALERT_CATEGORIES: AlertCategory[] = ["reachability", "health", "compliance", "capacity", "job"];
+
+export interface Alert {
+  id: number;
+  key: string;
+  category: AlertCategory;
+  severity: AlertSeverity;
+  status: AlertStatus;
+  device_id: number | null;
+  job_id: number | null;
+  hostname: string | null;
+  title: string;
+  detail: string | null;
+  first_seen_at: string;
+  last_seen_at: string;
+  acknowledged_at: string | null;
+  acknowledged_by: string | null;
+  resolved_at: string | null;
+  resolved_by: string | null;
+  can_resolve: boolean;
+}
+
+export interface AlertList {
+  items: Alert[];
+  total: number;
+}
+
+export interface AlertSummary {
+  critical: number;
+  warning: number;
+  info: number;
+  open: number;
+}
+
+export interface AlertEvaluation {
+  opened: number;
+  escalated: number;
+  resolved: number;
+  notifications: number;
+}
+
+export type ChannelKind = "email" | "webhook";
+export type WebhookFormat = "generic" | "slack" | "teams";
+
+export interface NotificationChannel {
+  id: number;
+  name: string;
+  kind: ChannelKind;
+  enabled: boolean;
+  min_severity: AlertSeverity;
+  categories: AlertCategory[];
+  notify_resolved: boolean;
+  recipients: string[];
+  webhook_format: WebhookFormat | null;
+  has_webhook_url: boolean;
+  webhook_host: string | null;
+  last_sent_at: string | null;
+  last_error: string | null;
+  created_at: string;
+}
+
+export interface ChannelWrite {
+  name?: string;
+  kind?: ChannelKind;
+  enabled?: boolean;
+  min_severity?: AlertSeverity;
+  categories?: AlertCategory[];
+  notify_resolved?: boolean;
+  recipients?: string[];
+  webhook_format?: WebhookFormat | null;
+  webhook_url?: string;
+}

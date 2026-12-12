@@ -33,6 +33,12 @@ ID=$(curl -fsS -X POST "$API/devices" -H "Authorization: Bearer $TOKEN" \
   python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
 echo "  id=$ID"
 
+echo "Alerts:"
+curl -fsS "$API/alerts/summary" -H "Authorization: Bearer $TOKEN" |
+  python3 -c 'import json,sys; s=json.load(sys.stdin); print("  active:", s); assert {"critical","warning","info","open"} <= set(s)'
+curl -fsS -X POST "$API/alerts/evaluate" -H "Authorization: Bearer $TOKEN" >/dev/null
+echo "  OK"
+
 echo "List and delete the test device:"
 curl -fsS "$API/devices?search=$HOST" -H "Authorization: Bearer $TOKEN" |
   python3 -c 'import json,sys; assert json.load(sys.stdin)["total"] == 1'
