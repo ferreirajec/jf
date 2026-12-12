@@ -1,0 +1,11 @@
+NAME: "Chassis",  DESCR: "MDS 9148S 16G 48 FC (1 Slot) Chassis"
+PID: DS-C9148S-K9        ,  VID: V01 ,  SN: JAF1934ABCD
+
+NAME: "Slot 1",  DESCR: "2/4/8/10/16 Gbps FC/Supervisor"
+PID: DS-C9148S-K9-SUP    ,  VID: V01 ,  SN: JAE1934EFGH
+
+NAME: "PowerSupply 1",  DESCR: "MDS 9148S Power Supply"
+PID: DS-C48S-300AC       ,  VID: V01 ,  SN: DTM1934I01A
+
+NAME: "Fan 1",  DESCR: "MDS 9148S Fan Module"
+PID: DS-C48S-FAN-E       ,  VID: N/A ,  SN: N/A

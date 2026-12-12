@@ -82,7 +82,13 @@ function TopologyCanvas() {
         labelStyle: { fontSize: 10, fill: "#475569" },
         labelBgStyle: { fill: "#f8fafc" },
         style: {
-          stroke: selection?.kind === "edge" && selection.id === e.id ? "#0284c7" : "#64748b",
+          // Fibre Channel ISLs in violet, Ethernet links in slate.
+          stroke:
+            selection?.kind === "edge" && selection.id === e.id
+              ? "#0284c7"
+              : e.links.every((l) => l.protocols.includes("fc"))
+                ? "#7c3aed"
+                : "#64748b",
           strokeWidth: 1 + Math.min(e.links.length, 4) * 0.75,
           strokeDasharray: confirmed ? undefined : "5 4",
         },
@@ -125,7 +131,7 @@ function TopologyCanvas() {
         <div>
           <h1 className="text-xl font-semibold">Topology</h1>
           <p className="text-sm text-slate-500">
-            {deviceCount} devices · {externalCount} neighbours not in the inventory · {linkCount} links (LLDP/CDP)
+            {deviceCount} devices · {externalCount} neighbours not in the inventory · {linkCount} links (LLDP/CDP/FC)
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 text-sm">
@@ -214,7 +220,7 @@ function TopologyCanvas() {
           </ReactFlow>
           {data && data.nodes.length === 0 && (
             <p className="pointer-events-none absolute inset-0 flex items-center justify-center text-slate-500">
-              No devices yet. Add devices and run a discovery to see their LLDP/CDP neighbours here.
+              No devices yet. Add devices and run a discovery to see their LLDP, CDP and FC neighbours here.
             </p>
           )}
         </div>

@@ -1,0 +1,19 @@
+VSAN 1
+The local switch is a Subordinated Switch.
+
+Local switch run time information:
+        State: Stable
+        Local switch WWN:    20:01:00:de:fb:aa:bb:00
+        Running fabric name: 20:01:00:de:fb:cc:dd:00
+        Running priority: 128
+        Current domain ID: 0x14(20)
+
+VSAN 20
+The local switch is the Principal Switch.
+
+Local switch run time information:
+        State: Stable
+        Local switch WWN:    20:14:00:de:fb:aa:bb:00
+        Running fabric name: 20:14:00:de:fb:aa:bb:00
+        Running priority: 2
+        Current domain ID: 0x14(20)

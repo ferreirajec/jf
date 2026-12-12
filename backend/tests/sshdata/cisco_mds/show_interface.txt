@@ -1,0 +1,126 @@
+fc1/1 is up
+    Hardware is Fibre Channel, SFP is short wave laser w/o OFC (SN)
+    Port WWN is 20:01:00:de:fb:aa:bb:00
+    Admin port mode is auto, trunk mode is on
+    Port mode is F, FCID is 0x140000
+    Port vsan is 20
+    Speed is 16 Gbps
+    5 minutes input rate 1024 bits/sec,128 bytes/sec, 0 frames/sec
+    123456 frames input,98765432 bytes
+      0 discards,0 errors
+      0 invalid CRC/FCS,0 unknown class
+      0 too long,0 too short
+    123456 frames output,98765432 bytes
+    0 input OLS,0 LRR,0 NOS,0 loop inits
+    0 link failures,0 sync losses,0 signal losses
+
+fc1/2 is up
+    Hardware is Fibre Channel, SFP is short wave laser w/o OFC (SN)
+    Port WWN is 20:02:00:de:fb:aa:bb:00
+    Admin port mode is auto, trunk mode is on
+    Port mode is F, FCID is 0x140020
+    Port vsan is 20
+    Speed is 16 Gbps
+    5 minutes input rate 1024 bits/sec,128 bytes/sec, 0 frames/sec
+    123456 frames input,98765432 bytes
+      0 discards,0 errors
+      0 invalid CRC/FCS,0 unknown class
+      0 too long,0 too short
+    123456 frames output,98765432 bytes
+    0 input OLS,0 LRR,0 NOS,0 loop inits
+    0 link failures,0 sync losses,0 signal losses
+
+fc1/3 is up
+    Hardware is Fibre Channel, SFP is short wave laser w/o OFC (SN)
+    Port WWN is 20:03:00:de:fb:aa:bb:00
+    Admin port mode is auto, trunk mode is on
+    Port mode is F, FCID is 0x140040
+    Port vsan is 20
+    Speed is 16 Gbps
+    5 minutes input rate 1024 bits/sec,128 bytes/sec, 0 frames/sec
+    123456 frames input,98765432 bytes
+      0 discards,0 errors
+      0 invalid CRC/FCS,0 unknown class
+      0 too long,0 too short
+    123456 frames output,98765432 bytes
+    0 input OLS,0 LRR,0 NOS,0 loop inits
+    0 link failures,0 sync losses,0 signal losses
+
+fc1/4 is up
+    Hardware is Fibre Channel, SFP is short wave laser w/o OFC (SN)
+    Port WWN is 20:04:00:de:fb:aa:bb:00
+    Admin port mode is auto, trunk mode is on
+    Port mode is F, FCID is 0x140060
+    Port vsan is 20
+    Speed is 16 Gbps
+    5 minutes input rate 1024 bits/sec,128 bytes/sec, 0 frames/sec
+    123456 frames input,98765432 bytes
+      0 discards,0 errors
+      0 invalid CRC/FCS,0 unknown class
+      0 too long,0 too short
+    123456 frames output,98765432 bytes
+    0 input OLS,0 LRR,0 NOS,0 loop inits
+    0 link failures,0 sync losses,0 signal losses
+
+fc1/5 is trunking
+    Hardware is Fibre Channel, SFP is short wave laser w/o OFC (SN)
+    Port WWN is 20:05:00:de:fb:aa:bb:00
+    Admin port mode is auto, trunk mode is on
+    Port mode is TE
+    Port vsan is 1
+    Speed is 16 Gbps
+    5 minutes input rate 1024 bits/sec,128 bytes/sec, 0 frames/sec
+    123456 frames input,98765432 bytes
+      0 discards,0 errors
+      4 invalid CRC/FCS,0 unknown class
+      0 too long,0 too short
+    123456 frames output,98765432 bytes
+    0 input OLS,0 LRR,0 NOS,0 loop inits
+    1 link failures,1 sync losses,1 signal losses
+
+fc1/6 is trunking
+    Hardware is Fibre Channel, SFP is short wave laser w/o OFC (SN)
+    Port WWN is 20:06:00:de:fb:aa:bb:00
+    Admin port mode is auto, trunk mode is on
+    Port mode is TE
+    Port vsan is 1
+    Speed is 16 Gbps
+    5 minutes input rate 1024 bits/sec,128 bytes/sec, 0 frames/sec
+    123456 frames input,98765432 bytes
+      0 discards,0 errors
+      0 invalid CRC/FCS,0 unknown class
+      0 too long,0 too short
+    123456 frames output,98765432 bytes
+    0 input OLS,0 LRR,0 NOS,0 loop inits
+    0 link failures,0 sync losses,0 signal losses
+
+fc1/7 is down (Link failure or not-connected)
+    Hardware is Fibre Channel, SFP is short wave laser w/o OFC (SN)
+    Port WWN is 20:07:00:de:fb:aa:bb:00
+    Admin port mode is auto, trunk mode is on
+    Port vsan is 20
+    Speed is 16 Gbps
+    5 minutes input rate 1024 bits/sec,128 bytes/sec, 0 frames/sec
+    123456 frames input,98765432 bytes
+      0 discards,0 errors
+      0 invalid CRC/FCS,0 unknown class
+      0 too long,0 too short
+    123456 frames output,98765432 bytes
+    0 input OLS,0 LRR,0 NOS,0 loop inits
+    12 link failures,3 sync losses,3 signal losses
+
+fc1/8 is down (SFP not present)
+    Hardware is Fibre Channel, SFP is short wave laser w/o OFC (SN)
+    Port WWN is 20:08:00:de:fb:aa:bb:00
+    Admin port mode is auto, trunk mode is on
+    Port vsan is 1
+    Speed is 16 Gbps
+    5 minutes input rate 1024 bits/sec,128 bytes/sec, 0 frames/sec
+    123456 frames input,98765432 bytes
+      0 discards,0 errors
+      0 invalid CRC/FCS,0 unknown class
+      0 too long,0 too short
+    123456 frames output,98765432 bytes
+    0 input OLS,0 LRR,0 NOS,0 loop inits
+    0 link failures,0 sync losses,0 signal losses
+

@@ -1,0 +1,38 @@
+Cisco Nexus Operating System (NX-OS) Software
+TAC support: http://www.cisco.com/tac
+Documents: http://www.cisco.com/en/US/products/ps9372/tsd_products_support_series_home.html
+Copyright (c) 2002-2021, Cisco Systems, Inc. All rights reserved.
+The copyrights to certain works contained herein are owned by
+other third parties and are used and distributed under license.
+Some parts of this software are covered under the GNU Public
+License. A copy of the license is available at
+http://www.gnu.org/licenses/gpl.html.
+
+Software
+  BIOS:      version 2.1.17
+  loader:    version N/A
+  kickstart: version 8.4(2c)
+  system:    version 8.4(2c)
+  BIOS compile time:       01/08/14
+  kickstart image file is: bootflash:///m9100-s5ek9-kickstart-mz.8.4.2c.bin
+  kickstart compile time:  10/20/2020 12:00:00 [11/02/2020 09:46:48]
+  system image file is:    bootflash:///m9100-s5ek9-mz.8.4.2c.bin
+  system compile time:     10/20/2020 12:00:00 [11/02/2020 11:23:55]
+
+
+Hardware
+  cisco MDS 9148S 16G 48 FC (1 Slot) Chassis ("2/4/8/10/16 Gbps FC/Supervisor")
+  Motorola, e500v2, core 0  with 4088520 kB of memory.
+  Processor Board ID JAF1934ABCD
+
+  Device name: fabB-mds01
+  bootflash:    4001760 kB
+Kernel uptime is 120 day(s), 3 hour(s), 4 minute(s), 5 second(s)
+
+Last reset at 123456 usecs after Mon Aug 10 10:00:00 2026
+  Reason: Reset due to upgrade
+  System version: 8.4(2b)
+  Service:
+
+plugin
+  Core Plugin, Ethernet Plugin

@@ -19,6 +19,7 @@ from app.plugins.base import (
     merge_neighbors,
 )
 from app.plugins.registry import register_plugin
+from app.plugins.san import is_mds, mds_identity, parse_brocade, parse_mds
 from app.plugins.snmp_generic import TRANSCEIVER
 
 SHOW_VERSION = "show version"
@@ -59,10 +60,17 @@ def _clean(value: object) -> str | None:
     return None if value in ("", "N/A", "n/a") else value
 
 
-def _parse(platform: str, command: str, output: str | None) -> list[dict]:
+def _parse(platform: str, command: str, output: str | None, tolerant: bool = False) -> list[dict]:
     if not output or not output.strip():
         return []
-    return parse_output(platform=platform, command=command, data=output)
+    try:
+        return parse_output(platform=platform, command=command, data=output)
+    except Exception:
+        # Older releases print some commands differently; the SAN switches have regex
+        # fallbacks, so an unreadable table is skipped rather than failing discovery.
+        if tolerant:
+            return []
+        raise
 
 
 def classify(name: str | None, descr: str | None, pid: str | None) -> str:
@@ -193,10 +201,58 @@ class CiscoIosSsh(CliPlugin):
 
 @register_plugin
 class CiscoNxosSsh(CliPlugin):
-    metadata: ClassVar = _meta("ssh_cisco_nxos", "Cisco", "NX-OS over SSH")
-    platforms = ("cisco_nxos",)
+    """Nexus and MDS. On an MDS (NX-OS or the older SAN-OS) the Fibre Channel commands are
+    also run; ``cisco_mds`` is for SAN-OS switches that SSHDetect does not recognise."""
+
+    metadata: ClassVar = _meta("ssh_cisco_nxos", "Cisco", "NX-OS and MDS (SAN-OS) over SSH")
+    platforms = ("cisco_nxos", "cisco_mds")
+    connect_as: ClassVar = {"cisco_mds": "cisco_nxos"}
     vendor = "Cisco"
     commands = (*CliPlugin.commands, SHOW_CDP)
+    mds_commands = (
+        "show interface brief",
+        "show interface",
+        "show flogi database",
+        "show fcns database",
+        "show zoneset active",
+        "show topology",
+        "show fcdomain",
+    )
+
+    def more_commands(self, outputs: dict[str, str]) -> tuple[str, ...]:
+        return self.mds_commands if is_mds(outputs.get(SHOW_VERSION)) else ()
+
+    def parse(self, outputs: dict[str, str]) -> DiscoveryResult:
+        if not is_mds(outputs.get(SHOW_VERSION)):
+            return super().parse(outputs)
+        platform = self.template_platform
+        version = _parse(platform, SHOW_VERSION, outputs.get(SHOW_VERSION), tolerant=True)
+        result = self.parse_version(version[0] if version else {})
+        ident, san = parse_mds(outputs)
+        for key, value in ident.items():
+            if value and not getattr(result, key):
+                setattr(result, key, value)
+        if result.uptime_seconds is None:
+            up = re.search(r"uptime is (.*)", outputs.get(SHOW_VERSION, ""))
+            result.uptime_seconds = uptime_seconds(up.group(1)) if up else None
+        result.vendor = self.vendor
+        result.device_type = "san-switch"
+        result.inventory = self.parse_inventory(
+            _parse(platform, SHOW_INVENTORY, outputs.get(SHOW_INVENTORY), tolerant=True)
+        )
+        chassis = next((i for i in result.inventory if i.category == "chassis"), None)
+        if chassis:
+            result.model = result.model or chassis.model
+            result.serial_number = result.serial_number or chassis.serial_number
+        if result.model and not result.model.upper().startswith("MDS"):
+            result.model = mds_identity(outputs.get(SHOW_VERSION, "")).get("model") or result.model
+        cdp = [
+            self.cdp_neighbor(row)
+            for row in _parse(platform, SHOW_CDP, outputs.get(SHOW_CDP), tolerant=True)
+        ]
+        result.neighbors = merge_neighbors(san.neighbors, cdp)
+        result.san = san
+        return result
 
     def parse_version(self, row: dict) -> DiscoveryResult:
         return DiscoveryResult(
@@ -205,6 +261,59 @@ class CiscoNxosSsh(CliPlugin):
             serial_number=_clean(row.get("serial")),
             uptime_seconds=uptime_seconds(row.get("uptime")),
         )
+
+
+@register_plugin
+class BrocadeFosSsh(SshDiscoveryPlugin):
+    """Brocade / Broadcom Fabric OS switches and directors (FOS 5.x to 9.x)."""
+
+    metadata: ClassVar = PluginMetadata(
+        "ssh_brocade_fos",
+        "1.0.0",
+        "Brocade",
+        PluginCategory.NETWORK,
+        _CAPS,
+        "Brocade Fabric OS over SSH: ports, name server, zoning, ISLs",
+    )
+    platforms = ("brocade_fos",)
+    commands = (
+        "version",
+        "switchshow",
+        "chassisshow",
+        "fabricshow",
+        "islshow",
+        "nsshow",
+        "cfgshow",
+        "porterrshow",
+        "uptime",
+    )
+
+    def parse(self, outputs: dict[str, str]) -> DiscoveryResult:
+        ident, san, items = parse_brocade(outputs)
+        if not ident.get("sys_name") and not san.ports:
+            raise ValueError("switchshow gave no switch name and no ports")
+        uptime = re.search(r"up\s+(.*?),\s+\d+\s+users?", outputs.get("uptime", ""))
+        return DiscoveryResult(
+            vendor="Brocade",
+            device_type="san-switch",
+            uptime_seconds=_brocade_uptime(uptime.group(1)) if uptime else None,
+            inventory=items,
+            neighbors=san.neighbors,
+            san=san,
+            **ident,
+        )
+
+
+def _brocade_uptime(text: str) -> int | None:
+    """``12 days,  3:04`` / ``3:04`` / ``45 min``."""
+    seconds = uptime_seconds(text) or 0
+    clock = re.search(r"(\d+):(\d+)\s*$", text)
+    if clock:
+        seconds += int(clock.group(1)) * 3600 + int(clock.group(2)) * 60
+    minutes = re.search(r"(\d+)\s+min", text)
+    if minutes and not clock:
+        seconds += int(minutes.group(1)) * 60
+    return seconds or None
 
 
 @register_plugin

@@ -1,0 +1,15 @@
+
+VSAN 20:
+--------------------------------------------------------------------------
+FCID        TYPE  PWWN                    (VENDOR)        FC4-TYPE:FEATURE
+--------------------------------------------------------------------------
+0x140000    N     10:00:00:10:9b:11:22:02 (Emulex)        scsi-fcp:init
+                  [esx01_hba1]
+0x140020    N     10:00:00:10:9b:33:44:02 (Qlogic)        scsi-fcp:init
+                  [esx02_hba1]
+0x140040    N     50:0a:09:83:80:11:22:33 (NetApp)        scsi-fcp:target
+                  [ontap01_0f]
+0x140060    N     50:0a:09:84:80:11:22:33 (NetApp)        scsi-fcp:target
+                  [ontap02_0f]
+
+Total number of entries = 4

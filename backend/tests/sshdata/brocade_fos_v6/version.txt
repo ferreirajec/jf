@@ -1,0 +1,5 @@
+Kernel:     2.6.14.2
+Fabric OS:  v6.2.2f
+Made on:    Tue Feb 15 21:46:43 2011
+Flash:      Mon Mar 7 11:04:58 2011
+BootProm:   1.0.9

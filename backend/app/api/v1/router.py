@@ -9,6 +9,7 @@ from app.api.v1 import (
     health,
     jobs,
     plugins,
+    san,
     storage,
     topology,
 )
@@ -22,5 +23,6 @@ api_router.include_router(plugins.router)
 api_router.include_router(firmware.router)
 api_router.include_router(topology.router)
 api_router.include_router(storage.router)
+api_router.include_router(san.router)
 api_router.include_router(jobs.router)
 api_router.include_router(alerts.router)

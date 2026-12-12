@@ -23,6 +23,7 @@ from app.models import (
     StorageVolume,
 )
 from app.models.job import ACTIVE_JOB_STATUSES
+from app.san.service import fabrics_of_wwpns
 from app.schemas.job import JobDetail
 from app.schemas.storage import (
     LunOut,
@@ -297,7 +298,7 @@ async def storage_readiness(db: DbSession, user: CurrentUser, device_id: int) ->
         )
     try:
         async with driver_for_device(device, credential, timeout=60) as driver:
-            report = await check_readiness(driver)
+            report = await check_readiness(driver, await fabrics_of_wwpns(db))
     except StorageError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"{device.hostname}: {exc}") from None
     return ReadinessOut(

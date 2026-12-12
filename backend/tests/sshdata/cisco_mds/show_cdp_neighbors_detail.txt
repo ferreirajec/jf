@@ -1,0 +1,14 @@
+----------------------------------------
+Device ID:fabB-mds02(JAF1934WXYZ)
+System Name: fabB-mds02
+
+Interface address(es):
+    IPv4 Address: 10.0.20.12
+Platform: DS-C9148S-K9, Capabilities: Host
+Interface: mgmt0, Port ID (outgoing port): mgmt0
+Holdtime: 140 sec
+
+Version:
+Cisco Nexus Operating System (NX-OS) Software, Version 8.4(2c)
+
+Advertisement Version: 2

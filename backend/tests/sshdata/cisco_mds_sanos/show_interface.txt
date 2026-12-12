@@ -1,0 +1,13 @@
+fc1/1 is up
+    Hardware is Fibre Channel, SFP is short wave laser w/o OFC (SN)
+    Port WWN is 20:01:00:0d:ec:11:22:40
+    Port mode is F, FCID is 0x0a0000
+    Port vsan is 1
+      7 CRC, 0 unknown class
+    0 link failures, 0 sync losses, 0 signal losses
+fc1/2 is down (Link failure or not-connected)
+    Port WWN is 20:02:00:0d:ec:11:22:40
+    2 link failures, 1 sync losses, 1 signal losses
+fc1/3 is up
+    Port WWN is 20:03:00:0d:ec:11:22:40
+    Port mode is E

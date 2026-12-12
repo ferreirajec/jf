@@ -1,0 +1,18 @@
+Cisco Storage Area Networking Operating System (SAN-OS) Software
+TAC support: http://www.cisco.com/tac
+Copyright (c) 2002-2008, Cisco Systems, Inc. All rights reserved.
+
+Software
+  BIOS:      version 1.0.10
+  loader:    version N/A
+  kickstart: version 3.3(1c)
+  system:    version 3.3(1c)
+
+Hardware
+  cisco MDS 9124 ("1/2/4 Gbps FC/Supervisor-2")
+  Motorola, e500  with 515032 kB of memory.
+  Processor Board ID JAE1105ABCD
+
+  bootflash:     500736 kB
+
+oldmds01 uptime is 1500 days 3 hours 4 minute(s) 5 second(s)

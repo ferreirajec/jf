@@ -11,6 +11,7 @@ import { useDiscovery } from "../hooks/useDiscovery";
 import { api } from "../services/api";
 import type { DeviceUpdate } from "../types/api";
 import { DeviceAlerts } from "../components/DeviceAlerts";
+import { SanSection } from "../components/SanSection";
 import { StorageSection } from "../components/StorageSection";
 import { credentialSummary, formatDate, formatUptime, hasCredential } from "../utils/format";
 
@@ -213,6 +214,7 @@ export function DeviceDetailPage() {
       <HealthSection deviceId={id} />
 
       {(d.api_credential_id != null || d.device_type === "storage") && <StorageSection deviceId={id} />}
+      {d.device_type === "san-switch" && <SanSection deviceId={id} />}
 
       <FirmwareSection deviceId={id} />
 

@@ -1,0 +1,12 @@
+{
+ Type Pid    COS     PortName                NodeName                 TTL(sec)
+ N    030000;    2,3;10:00:00:00:c9:aa:bb:cc;20:00:00:00:c9:aa:bb:cc; na
+    FC4s: FCP
+    NodeSymb: [37] "Emulex LP11002 FV2.82A4 DV8.2.0.33.3p"
+    Fabric Port Name: 20:00:00:05:1e:0a:0b:0c
+    Permanent Port Name: 10:00:00:00:c9:aa:bb:cc
+ N    030300;      3;50:06:01:60:41:e0:12:34;50:06:01:60:c1:e0:12:34; na
+    FC4s: FCP [DGC     VRAID           0430]
+    Fabric Port Name: 20:03:00:05:1e:0a:0b:0c
+    Permanent Port Name: 50:06:01:60:41:e0:12:34
+The Local Name Server has 2 entries }

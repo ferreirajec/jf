@@ -1,0 +1,33 @@
+Defined configuration:
+ cfg:	FAB_A_CFG	
+		z_esx01_ontap; z_esx02_ontap; z_esx03_ontap
+ zone:	z_esx01_ontap	
+		esx01_hba0; ontap01_0e; ontap02_0e
+ zone:	z_esx02_ontap	
+		esx02_hba0; ontap01_0e; ontap02_0e
+ zone:	z_esx03_ontap	
+		esx03_hba0; ontap01_0e
+ alias:	esx01_hba0	
+		10:00:00:10:9b:11:22:01
+ alias:	esx02_hba0	
+		10:00:00:10:9b:33:44:01
+ alias:	esx03_hba0	
+		10:00:00:10:9b:55:66:01
+ alias:	ontap01_0e	
+		50:0a:09:81:80:11:22:33
+ alias:	ontap02_0e	
+		50:0a:09:82:80:11:22:33
+
+Effective configuration:
+ cfg:	FAB_A_CFG	
+ zone:	z_esx01_ontap	
+		10:00:00:10:9b:11:22:01
+		50:0a:09:81:80:11:22:33
+		50:0a:09:82:80:11:22:33
+ zone:	z_esx02_ontap	
+		10:00:00:10:9b:33:44:01
+		50:0a:09:81:80:11:22:33
+		50:0a:09:82:80:11:22:33
+ zone:	z_esx03_ontap	
+		10:00:00:10:9b:55:66:01
+		50:0a:09:81:80:11:22:33

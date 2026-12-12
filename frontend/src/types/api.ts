@@ -174,7 +174,7 @@ export interface Neighbor {
   remote_management_ip: string | null;
   remote_system_description: string | null;
   remote_platform: string | null;
-  protocol: "lldp" | "cdp";
+  protocol: "lldp" | "cdp" | "fc";
   remote_device_id: number | null;
   discovered_at: string;
 }
@@ -586,9 +586,9 @@ export interface StorageJobCreate {
 }
 
 export type AlertSeverity = "info" | "warning" | "critical";
-export type AlertCategory = "compliance" | "health" | "reachability" | "capacity" | "job";
+export type AlertCategory = "compliance" | "health" | "reachability" | "capacity" | "job" | "san";
 export type AlertStatus = "open" | "acknowledged" | "resolved";
-export const ALERT_CATEGORIES: AlertCategory[] = ["reachability", "health", "compliance", "capacity", "job"];
+export const ALERT_CATEGORIES: AlertCategory[] = ["reachability", "health", "compliance", "capacity", "san", "job"];
 
 export interface Alert {
   id: number;
@@ -659,4 +659,115 @@ export interface ChannelWrite {
   recipients?: string[];
   webhook_format?: WebhookFormat | null;
   webhook_url?: string;
+}
+
+// --- Fibre Channel SAN ---------------------------------------------------------------------
+
+export interface SanFabricSwitch {
+  device_id: number;
+  hostname: string;
+  model: string | null;
+  firmware_version: string | null;
+  principal: boolean;
+  domain_id: number | null;
+  switch_wwn: string | null;
+}
+
+export interface SanFabric {
+  key: string;
+  name: string;
+  vsan: number | null;
+  zoneset: string | null;
+  switches: SanFabricSwitch[];
+  initiators: number;
+  targets: number;
+  logins: number;
+  ports_online: number;
+  ports_total: number;
+}
+
+export interface SanSwitch {
+  device_id: number;
+  hostname: string;
+  management_ip: string;
+  vendor: string | null;
+  model: string | null;
+  firmware_version: string | null;
+  status: DeviceStatus;
+  switch_wwn: string | null;
+  domain_id: number | null;
+  zoneset: string | null;
+  fabrics: string[];
+  ports_total: number;
+  ports_online: number;
+  ports_with_errors: number;
+  logins: number;
+  zones: number;
+  discovered_at: string | null;
+}
+
+export interface SanPort {
+  name: string;
+  index: number | null;
+  state: string | null;
+  online: boolean;
+  port_type: string | null;
+  speed: string | null;
+  wwpn: string | null;
+  vsan: number | null;
+  neighbor: string | null;
+  port_channel: string | null;
+  detail: string | null;
+  crc_errors: number | null;
+  link_failures: number | null;
+  sync_losses: number | null;
+  signal_losses: number | null;
+}
+
+export type SanLoginKind = "initiator" | "target" | "initiator+target" | "unknown";
+
+export interface SanLogin {
+  device_id: number;
+  hostname: string | null;
+  fabric_name: string | null;
+  port: string | null;
+  wwpn: string;
+  wwnn: string | null;
+  fcid: string | null;
+  vsan: number | null;
+  kind: SanLoginKind;
+  alias: string | null;
+  symbolic: string | null;
+  vendor: string | null;
+  zones: string[];
+}
+
+export interface SanZone {
+  device_id: number;
+  hostname: string | null;
+  zoneset: string | null;
+  name: string;
+  vsan: number | null;
+  members: string[];
+}
+
+export interface SanSwitchDetail {
+  switch: SanSwitch;
+  ports: SanPort[];
+  logins: SanLogin[];
+  zones: SanZone[];
+}
+
+export interface SanRedundancyGroup {
+  name: string;
+  kind: "host" | "storage";
+  fabrics: string[];
+  wwpns: string[];
+  status: "ok" | "single-fabric";
+}
+
+export interface SanRedundancy {
+  fabrics: number;
+  groups: SanRedundancyGroup[];
+  ungrouped: string[];
 }
