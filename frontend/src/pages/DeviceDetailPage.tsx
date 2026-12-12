@@ -10,6 +10,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { useDiscovery } from "../hooks/useDiscovery";
 import { api } from "../services/api";
 import type { DeviceUpdate } from "../types/api";
+import { DeviceAlerts } from "../components/DeviceAlerts";
 import { StorageSection } from "../components/StorageSection";
 import { credentialSummary, formatDate, formatUptime, hasCredential } from "../utils/format";
 
@@ -91,6 +92,8 @@ export function DeviceDetailPage() {
           {d.status === "online" ? "Last discovery partly failed" : "Last discovery failed"}: {d.last_discovery_error}
         </p>
       )}
+
+      <DeviceAlerts deviceId={id} />
 
       <section className="rounded-lg bg-white p-4 shadow">
         <h2 className="mb-3 font-medium">Discovery settings</h2>

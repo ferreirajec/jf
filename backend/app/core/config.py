@@ -45,6 +45,19 @@ class Settings(BaseSettings):
     ontap_update_timeout_seconds: int = 5 * 3600  # ONTAP rolling update, all nodes
     storage_max_pool_usage_percent: float = 90  # refuse to fill an aggregate beyond this
 
+    # Alerts and notifications
+    alert_evaluation_seconds: int = 60  # how often the worker evaluates alerts; 0: never
+    alert_pool_critical_percent: float = 97  # warning from storage_max_pool_usage_percent
+    alert_failed_job_hours: int = 24  # failed jobs older than this raise no alert
+    public_url: str | None = None  # e.g. https://dcm.example.com, for links in messages
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_security: Literal["starttls", "ssl", "none"] = "starttls"
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str = "datacenter-manager@localhost"
+    notification_timeout_seconds: float = 15
+
     # Initial admin, created on startup when no user exists yet.
     first_admin_username: str = "admin"
     first_admin_password: str | None = None
