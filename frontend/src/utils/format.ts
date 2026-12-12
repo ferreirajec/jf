@@ -21,6 +21,7 @@ export function credentialSummary(c: {
   secret_fields?: string[];
 }): string {
   if (c.kind === "snmp-v2c") return "SNMP v2c";
+  if (c.kind === "api") return `API ${c.username ?? ""}`.trim();
   if (c.kind === "ssh") {
     const f = c.secret_fields ?? [];
     const methods = [f.includes("private_key") && "key", f.includes("password") && "password"].filter(Boolean);
@@ -32,3 +33,10 @@ export function credentialSummary(c: {
   const protos = [c.auth_protocol, c.priv_protocol].filter(Boolean).join("/");
   return `SNMP v3 ${c.username ?? ""} · ${level}${protos ? ` (${protos})` : ""}`;
 }
+
+/** Whether discovery can reach the device at all (SNMP, SSH or API credential). */
+export const hasCredential = (d: {
+  credential_id: number | null;
+  ssh_credential_id: number | null;
+  api_credential_id?: number | null;
+}) => d.credential_id != null || d.ssh_credential_id != null || d.api_credential_id != null;

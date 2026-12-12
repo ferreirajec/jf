@@ -10,7 +10,8 @@ import { StatusBadge } from "../components/StatusBadge";
 import { useDiscovery } from "../hooks/useDiscovery";
 import { api } from "../services/api";
 import type { DeviceUpdate } from "../types/api";
-import { credentialSummary, formatDate, formatUptime } from "../utils/format";
+import { StorageSection } from "../components/StorageSection";
+import { credentialSummary, formatDate, formatUptime, hasCredential } from "../utils/format";
 
 function Info({ label, value, mono }: { label: string; value: string | number | null | undefined; mono?: boolean }) {
   return (
@@ -28,6 +29,7 @@ export function DeviceDetailPage() {
   const neighbors = useQuery({ queryKey: ["neighbors", id], queryFn: () => api.neighbors(id) });
   const credentials = useQuery({ queryKey: ["credentials"], queryFn: api.listCredentials });
   const platforms = useQuery({ queryKey: ["ssh-platforms"], queryFn: api.sshPlatforms, staleTime: Infinity });
+  const apiPlatforms = useQuery({ queryKey: ["api-platforms"], queryFn: api.apiPlatforms, staleTime: Infinity });
   const { runs, discover, busy } = useDiscovery(id);
 
   const update = useMutation({
@@ -41,10 +43,11 @@ export function DeviceDetailPage() {
   if (device.isLoading) return <p className="text-slate-500">Loading…</p>;
   if (device.error) return <p role="alert" className="text-red-600">{device.error.message}</p>;
   const d = device.data!;
-  const noCredential = d.credential_id == null && d.ssh_credential_id == null;
-  const snmpCredentials = credentials.data?.filter((c) => c.kind !== "ssh") ?? [];
+  const noCredential = !hasCredential(d);
+  const snmpCredentials = credentials.data?.filter((c) => c.kind.startsWith("snmp")) ?? [];
   const sshCredentials = credentials.data?.filter((c) => c.kind === "ssh") ?? [];
-  const portInput = (field: "snmp_port" | "ssh_port", label: string) => (
+  const apiCredentials = credentials.data?.filter((c) => c.kind === "api") ?? [];
+  const portInput = (field: "snmp_port" | "ssh_port" | "api_port", label: string) => (
     <label>
       {label}
       <input
@@ -74,7 +77,7 @@ export function DeviceDetailPage() {
           <button
             onClick={() => discover.mutate()}
             disabled={busy || noCredential}
-            title={noCredential ? "Assign an SNMP or SSH credential first" : undefined}
+            title={noCredential ? "Assign an SNMP, SSH or API credential first" : undefined}
             className="rounded bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700 disabled:opacity-50"
           >
             {busy ? "Discovering…" : "Discover now"}
@@ -93,7 +96,8 @@ export function DeviceDetailPage() {
         <h2 className="mb-3 font-medium">Discovery settings</h2>
         <p className="mb-3 text-sm text-slate-500">
           SNMP gives inventory, neighbours and health; SSH reads the CLI (show version, inventory, LLDP). With both, SNMP
-          answers first and SSH fills the gaps.
+          answers first and SSH fills the gaps. Storage arrays are read through their REST API (aggregates, SVMs, volumes
+          and LUNs), which provisioning jobs also use.
         </p>
         <div className="flex flex-wrap items-end gap-4 text-sm">
           <label>
@@ -141,6 +145,43 @@ export function DeviceDetailPage() {
             </select>
           </label>
           {portInput("ssh_port", "SSH port")}
+          <label>
+            API credential
+            <select
+              className="mt-1 block w-72 rounded border px-2 py-1"
+              value={d.api_credential_id ?? ""}
+              onChange={(e) => update.mutate({ api_credential_id: e.target.value ? Number(e.target.value) : null })}
+            >
+              <option value="">— none —</option>
+              {apiCredentials.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({credentialSummary(c)})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            API platform
+            <select
+              className="mt-1 block w-36 rounded border px-2 py-1"
+              value={d.api_platform ?? ""}
+              onChange={(e) => update.mutate({ api_platform: e.target.value || null })}
+            >
+              <option value="">default (netapp_ontap)</option>
+              {apiPlatforms.data?.map((p) => (
+                <option key={p}>{p}</option>
+              ))}
+            </select>
+          </label>
+          {portInput("api_port", "API port")}
+          <label className="flex items-center gap-2 pb-1">
+            <input
+              type="checkbox"
+              checked={d.api_verify_tls}
+              onChange={(e) => update.mutate({ api_verify_tls: e.target.checked })}
+            />
+            Verify TLS certificate
+          </label>
           {update.error && <p role="alert" className="text-red-600">{update.error.message}</p>}
         </div>
       </section>
@@ -167,6 +208,8 @@ export function DeviceDetailPage() {
       </section>
 
       <HealthSection deviceId={id} />
+
+      {(d.api_credential_id != null || d.device_type === "storage") && <StorageSection deviceId={id} />}
 
       <FirmwareSection deviceId={id} />
 

@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { HealthBadge } from "../components/HealthBadge";
 import { StatusBadge } from "../components/StatusBadge";
 import { useDiscovery } from "../hooks/useDiscovery";
+import { hasCredential } from "../utils/format";
 import { api } from "../services/api";
 import { HEALTH_STATUSES, type Device, type DeviceCreate, type DeviceType, type HealthStatus } from "../types/api";
 
@@ -15,6 +16,8 @@ const EMPTY: DeviceCreate = {
   device_type: "switch",
   snmp_port: 161,
   ssh_port: 22,
+  api_port: 443,
+  api_verify_tls: true,
 };
 const HEALTH_CARD: Record<HealthStatus, string> = {
   critical: "border-red-300 text-red-800",
@@ -25,7 +28,7 @@ const HEALTH_CARD: Record<HealthStatus, string> = {
 
 function DiscoverButton({ device }: { device: Device }) {
   const { discover, busy, latest } = useDiscovery(device.id);
-  if (device.credential_id == null && device.ssh_credential_id == null) {
+  if (!hasCredential(device)) {
     return <span className="text-xs text-slate-400" title="Assign a credential on the device page">no credential</span>;
   }
   return (
@@ -54,8 +57,9 @@ export function DevicesPage() {
   const summary = useQuery({ queryKey: ["health-summary"], queryFn: api.healthSummary });
   const credentials = useQuery({ queryKey: ["credentials"], queryFn: api.listCredentials });
   const platforms = useQuery({ queryKey: ["ssh-platforms"], queryFn: api.sshPlatforms, staleTime: Infinity });
-  const snmpCredentials = credentials.data?.filter((c) => c.kind !== "ssh") ?? [];
+  const snmpCredentials = credentials.data?.filter((c) => c.kind.startsWith("snmp")) ?? [];
   const sshCredentials = credentials.data?.filter((c) => c.kind === "ssh") ?? [];
+  const apiCredentials = credentials.data?.filter((c) => c.kind === "api") ?? [];
 
   const create = useMutation({
     mutationFn: api.createDevice,
@@ -208,6 +212,38 @@ export function DevicesPage() {
               value={form.ssh_port ?? 22}
               onChange={(e) => setForm({ ...form, ssh_port: Number(e.target.value) })}
             />
+          </label>
+          <label className="text-sm">
+            API credential <span className="text-slate-400">(storage arrays)</span>
+            <select
+              className="mt-1 w-full rounded border px-2 py-1"
+              value={form.api_credential_id ?? ""}
+              onChange={(e) => setForm({ ...form, api_credential_id: e.target.value ? Number(e.target.value) : null })}
+            >
+              <option value="">— none —</option>
+              {apiCredentials.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-sm">
+            API port
+            <input
+              type="number"
+              min={1}
+              max={65535}
+              className="mt-1 w-full rounded border px-2 py-1"
+              value={form.api_port ?? 443}
+              onChange={(e) => setForm({ ...form, api_port: Number(e.target.value) })}
+            />
+          </label>
+          <label className="flex items-center gap-2 self-end pb-1 text-sm">
+            <input
+              type="checkbox"
+              checked={form.api_verify_tls ?? true}
+              onChange={(e) => setForm({ ...form, api_verify_tls: e.target.checked })}
+            />
+            Verify the API TLS certificate
           </label>
           <div className="col-span-4 flex items-center justify-end gap-3">
             {create.error && <p role="alert" className="text-sm text-red-600">{create.error.message}</p>}
