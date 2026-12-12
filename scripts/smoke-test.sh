@@ -134,7 +134,8 @@ fi
 
 # Optional: storage array over its REST API (NetApp ONTAP or tests/ontapsim.py).
 # Set ONTAP_HOST, ONTAP_USER and ONTAP_PASSWORD (and ONTAP_PORT, ONTAP_VERIFY_TLS=false for a
-# self-signed certificate). Discovers the array and runs a provisioning dry run (no change).
+# self-signed certificate). Discovers the array and runs a provisioning dry run and an ONTAP
+# update pre-check (no change).
 if [ -n "${ONTAP_HOST:-}" ]; then
   echo "Storage API discovery of $ONTAP_HOST:${ONTAP_PORT:-443}:"
   CRED=$(ONTAP_CRED_NAME="api-$HOST" python3 -c '
@@ -180,8 +181,29 @@ print(json.dumps({"device_id": s["device_id"], "operation": "create-volume", "sv
   done
   curl -fsS "$API/jobs/$JOB" -H "Authorization: Bearer $TOKEN" |
     python3 -c 'import json,sys; j=json.load(sys.stdin); t=j["targets"][0]; print("   storage dry run:", j["status"], "-", t["message"]); assert j["status"] == "succeeded"'
+  # Update readiness: HA, aggregates, LIFs, SAN paths... read-only.
+  curl -fsS -X POST "$API/storage/systems/$DEV/readiness" -H "Authorization: Bearer $TOKEN" |
+    python3 -c 'import json,sys; r=json.load(sys.stdin); print("   readiness:", "ready" if r["ready"] else "NOT ready", "-", r["summary"]); assert r["checks"]'
+  # ONTAP update pre-check (dry run): reads the cluster version, nodes and packages only.
+  IMAGE=$(curl -fsS -X POST "$API/firmware/images" -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' \
+    -d '{"vendor":"NetApp","platform":"netapp_ontap","version":"99.1.1","filename":"smoke_q_image.tgz","source_url":"http://files.example.invalid/smoke_q_image.tgz"}' |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  JOB=$(curl -fsS -X POST "$API/jobs/firmware-upgrade" -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' \
+    -d "{\"image_id\":$IMAGE,\"device_ids\":[$DEV],\"dry_run\":true}" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  for _ in $(seq 1 45); do
+    JSTATUS=$(curl -fsS "$API/jobs/$JOB" -H "Authorization: Bearer $TOKEN" |
+      python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')
+    case "$JSTATUS" in succeeded|failed|cancelled) break ;; esac
+    sleep 2
+  done
+  curl -fsS "$API/jobs/$JOB" -H "Authorization: Bearer $TOKEN" |
+    python3 -c 'import json,sys; j=json.load(sys.stdin); t=j["targets"][0]; print("   ONTAP update pre-check:", j["status"], "-", t["message"]); assert j["status"] == "succeeded"'
   curl -fsS -X DELETE "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN"
   curl -fsS -X DELETE "$API/credentials/$CRED" -H "Authorization: Bearer $TOKEN"
+  curl -fsS -X DELETE "$API/firmware/images/$IMAGE" -H "Authorization: Bearer $TOKEN"
   echo "  OK"
 fi
 

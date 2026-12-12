@@ -1,0 +1,73 @@
+import { useMutation } from "@tanstack/react-query";
+import { api } from "../services/api";
+import type { ReadinessStatus } from "../types/api";
+import { formatDate } from "../utils/format";
+
+const STATUS_STYLE: Record<ReadinessStatus, string> = {
+  ok: "bg-emerald-100 text-emerald-800",
+  info: "bg-slate-100 text-slate-700",
+  warning: "bg-amber-100 text-amber-800",
+  error: "bg-red-100 text-red-800",
+};
+
+/** Read-only checks of an ONTAP cluster before an update: HA, paths, LIFs, aggregates... */
+export function ReadinessPanel({ deviceId }: { deviceId: number }) {
+  const check = useMutation({ mutationFn: () => api.storageReadiness(deviceId) });
+  const r = check.data;
+  return (
+    <div className="mt-4 border-t pt-3">
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <h3 className="text-sm font-medium">Upgrade readiness</h3>
+          <p className="text-xs text-slate-500">
+            Reads HA and takeover/giveback, aggregates, LIFs and failover, SAN paths through both nodes, disks, SMB,
+            SnapMirror, recent alerts and AutoSupport. Changes nothing on the array.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => check.mutate()}
+          disabled={check.isPending}
+          className="shrink-0 rounded border border-sky-700 px-3 py-1.5 text-sm text-sky-700 hover:bg-sky-50 disabled:opacity-50"
+        >
+          {check.isPending ? "Checking…" : r ? "Check again" : "Check upgrade readiness"}
+        </button>
+      </div>
+      {check.error && (
+        <p role="alert" className="mt-2 text-sm text-red-600">
+          {check.error.message}
+        </p>
+      )}
+      {r && (
+        <div className="mt-3">
+          <p
+            role="status"
+            className={`mb-2 rounded px-3 py-2 text-sm font-medium ${
+              r.ready
+                ? r.checks.some((c) => c.status === "warning")
+                  ? "bg-amber-50 text-amber-900"
+                  : "bg-emerald-50 text-emerald-900"
+                : "bg-red-50 text-red-900"
+            }`}
+          >
+            {r.ready ? "Ready for the update" : "Not ready for the update"}: {r.summary}
+            <span className="ml-2 font-normal text-slate-500">({formatDate(r.checked_at)})</span>
+          </p>
+          <table className="w-full text-sm">
+            <tbody>
+              {r.checks.map((c, i) => (
+                <tr key={i} className="border-t align-top">
+                  <td className="w-36 py-1.5 font-medium">{c.area}</td>
+                  <td className="w-20 py-1.5">
+                    <span className={`rounded px-1.5 py-0.5 text-xs ${STATUS_STYLE[c.status] ?? ""}`}>{c.status}</span>
+                  </td>
+                  <td className="py-1.5 text-slate-700">{c.detail}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

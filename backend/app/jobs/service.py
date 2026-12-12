@@ -27,7 +27,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import get_settings
 from app.discovery.service import run_discovery, ssh_auth
 from app.jobs import queue as job_queue
-from app.jobs.upgrade import Cancelled, ImageSpec, Options, Progress, UpgradeError, compatible
+from app.jobs.upgrade import (
+    API_UPGRADE_PLATFORMS,
+    Cancelled,
+    ImageSpec,
+    Options,
+    Progress,
+    UpgradeError,
+    compatible,
+)
 from app.jobs.upgrade import upgrade as run_upgrade
 from app.models import (
     Credential,
@@ -100,14 +108,28 @@ def image_params(image: FirmwareImage) -> dict:
     }
 
 
+def device_platform(device: Device, image_platform: str) -> str | None:
+    """The platform an image is matched against: the API platform for arrays updated
+    through their API (ONTAP), the SSH platform otherwise."""
+    if image_platform in API_UPGRADE_PLATFORMS:
+        return device.api_platform or (image_platform if device.api_credential_id else None)
+    return device.ssh_platform
+
+
 def ineligible_reason(device: Device, image: FirmwareImage) -> str | None:
     """Why the image cannot be installed on the device, or None."""
-    if device.ssh_credential_id is None:
+    api = image.platform in API_UPGRADE_PLATFORMS
+    if api and device.api_credential_id is None:
+        return "no API credential"
+    if not api and device.ssh_credential_id is None:
         return "no SSH credential"
     if (device.vendor or "").casefold() != image.vendor.casefold():
         return f"vendor is {device.vendor}, the image is for {image.vendor}"
-    if not compatible(device.ssh_platform, image.platform):
-        return f"platform is {device.ssh_platform}, the image is for {image.platform}"
+    platform = device_platform(device, image.platform)
+    if api and platform != image.platform:
+        return f"API platform is {platform}, the image is for {image.platform}"
+    if not compatible(platform, image.platform):
+        return f"platform is {platform}, the image is for {image.platform}"
     if (
         image.model_pattern
         and device.model
@@ -118,18 +140,17 @@ def ineligible_reason(device: Device, image: FirmwareImage) -> str | None:
 
 
 async def busy_devices(
-    db: AsyncSession, device_ids: list[int], kind: str = JobKind.FIRMWARE_UPGRADE
+    db: AsyncSession, device_ids: list[int], kind: str | None = None
 ) -> dict[int, int]:
-    """Devices already in an active job of this kind: {device_id: job_id}."""
-    rows = await db.execute(
+    """Devices already in an active job (of this kind, or of any): {device_id: job_id}."""
+    query = (
         select(JobTarget.device_id, JobTarget.job_id)
         .join(Job, Job.id == JobTarget.job_id)
-        .where(
-            JobTarget.device_id.in_(device_ids),
-            Job.status.in_(ACTIVE_JOB_STATUSES),
-            Job.kind == kind,
-        )
+        .where(JobTarget.device_id.in_(device_ids), Job.status.in_(ACTIVE_JOB_STATUSES))
     )
+    if kind is not None:
+        query = query.where(Job.kind == kind)
+    rows = await db.execute(query)
     return {device_id: job_id for device_id, job_id in rows.all()}
 
 
@@ -474,10 +495,17 @@ async def run_job(factory: SessionFactory, job_id: int) -> str | None:
 async def _run_target(factory: SessionFactory, job_id: int, target_id: int) -> str:
     async with factory() as db:
         kind = await db.scalar(select(Job.kind).where(Job.id == job_id))
+        platform = (await db.scalar(select(Job.params).where(Job.id == job_id)) or {}).get(
+            "platform"
+        )
     if kind == JobKind.STORAGE:
         from app.storage.jobs import run_storage_target
 
         return await run_storage_target(factory, job_id, target_id)
+    if platform in API_UPGRADE_PLATFORMS:
+        from app.storage.upgrade import run_ontap_upgrade_target
+
+        return await run_ontap_upgrade_target(factory, job_id, target_id)
     return await _run_upgrade_target(factory, job_id, target_id)
 
 

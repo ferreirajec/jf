@@ -299,7 +299,7 @@ export interface Topology {
 
 // --- jobs and firmware upgrades ---------------------------------------------------------
 
-export const UPGRADE_PLATFORMS = ["cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos"] as const;
+export const UPGRADE_PLATFORMS = ["cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos", "netapp_ontap"] as const;
 export type UpgradePlatform = (typeof UPGRADE_PLATFORMS)[number];
 
 export interface FirmwareImage {
@@ -548,6 +548,23 @@ export interface StorageSystemDetail extends StorageSystem {
   svms: StorageSvm[];
   volumes: StorageVolume[];
   luns: StorageLun[];
+}
+
+export type ReadinessStatus = "ok" | "info" | "warning" | "error";
+
+export interface ReadinessCheck {
+  area: string;
+  status: ReadinessStatus;
+  detail: string;
+}
+
+export interface ReadinessReport {
+  device_id: number;
+  hostname: string;
+  checked_at: string;
+  ready: boolean;
+  summary: string;
+  checks: ReadinessCheck[];
 }
 
 export interface StorageJobCreate {

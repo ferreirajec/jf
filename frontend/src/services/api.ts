@@ -1,5 +1,6 @@
 import { useAuth } from "../store/auth";
 import type {
+  ReadinessReport,
   Baseline,
   BaselineInput,
   ComplianceReport,
@@ -182,6 +183,8 @@ export const api = {
     if (params.search) qs.set("search", params.search);
     return request<StorageVolume[]>(`/storage/volumes?${qs}`);
   },
+  storageReadiness: (deviceId: number) =>
+    request<ReadinessReport>(`/storage/systems/${deviceId}/readiness`, { method: "POST" }),
   createStorageJob: (body: StorageJobCreate) =>
     request<JobDetail>("/jobs/storage", { method: "POST", body: JSON.stringify(body) }),
 };

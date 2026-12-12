@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from typing import Any
 
@@ -23,6 +24,20 @@ from app.storage.base import (
 )
 
 PROTOCOL_FLAGS = ("nfs", "cifs", "iscsi", "fcp", "nvme")
+RELEASE = re.compile(r"Release\s+([\w.]+?):")
+
+
+def release_of(version: dict | None) -> str | None:
+    """ONTAP version with its patch level: "NetApp Release 9.14.1P3: …" -> "9.14.1P3"."""
+    if not version:
+        return None
+    match = RELEASE.search(version.get("full") or "")
+    if match:
+        return match.group(1)
+    parts = [
+        str(version[k]) for k in ("generation", "major", "minor") if version.get(k) is not None
+    ]
+    return ".".join(parts) or None
 
 
 def _get(data: dict, path: str, default: Any = None) -> Any:
@@ -112,12 +127,12 @@ class OntapDriver:
             query = None  # the next link carries the query
         return out
 
-    async def wait(self, response: dict, what: str) -> None:
+    async def wait(self, response: dict, what: str, timeout: float | None = None) -> None:
         """Wait for the asynchronous job a POST/PATCH/DELETE answered with (HTTP 202)."""
         uuid = _get(response, "job.uuid")
         if not uuid:
             return
-        deadline = time.monotonic() + self.job_timeout_seconds
+        deadline = time.monotonic() + (timeout or self.job_timeout_seconds)
         while True:
             job = await self.request(
                 "GET", f"/api/cluster/jobs/{uuid}", params={"fields": "state,message,error"}
@@ -136,11 +151,11 @@ class OntapDriver:
 
     async def collect(self) -> DiscoveryResult:
         cluster = await self.request("GET", "/api/cluster", params={"fields": "name,uuid,version"})
-        nodes = await self.records("/api/cluster/nodes", "name,model,serial_number,uptime,state")
-        version = _get(cluster, "version", {})
-        release = ".".join(
-            str(version[k]) for k in ("generation", "major", "minor") if version.get(k) is not None
+        nodes = await self.records(
+            "/api/cluster/nodes", "name,model,serial_number,uptime,state,version"
         )
+        version = _get(cluster, "version", {})
+        release = release_of(version)
         result = DiscoveryResult(
             sys_name=cluster.get("name"),
             sys_description=version.get("full"),
@@ -158,7 +173,7 @@ class OntapDriver:
                     description=f"{self.vendor} {n.get('model') or ''} node".strip(),
                     model=n.get("model"),
                     serial_number=n.get("serial_number"),
-                    software_rev=release or None,
+                    software_rev=release_of(n.get("version")) or release,
                     manufacturer=self.vendor,
                     is_fru=True,
                 )

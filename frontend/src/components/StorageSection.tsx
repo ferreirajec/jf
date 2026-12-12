@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api } from "../services/api";
+import { canRequestJobs } from "../utils/roles";
 import { formatCapacity } from "../utils/storage";
+import { ReadinessPanel } from "./ReadinessPanel";
 import { UsageBar } from "./UsageBar";
 
 /** Capacity of a storage array, with a link to its volumes on the Storage page. */
@@ -12,6 +14,7 @@ export function StorageSection({ deviceId }: { deviceId: number }) {
     retry: false,
   });
   const summary = useQuery({ queryKey: ["storage", "summary"], queryFn: api.storageSummary });
+  const me = useQuery({ queryKey: ["me"], queryFn: api.me });
   const s = system.data;
   if (!s) return null;
   const limit = summary.data?.max_pool_usage_percent ?? 90;
@@ -58,6 +61,9 @@ export function StorageSection({ deviceId }: { deviceId: number }) {
             </tbody>
           </table>
         </>
+      )}
+      {(s.api_platform ?? "netapp_ontap") === "netapp_ontap" && s.has_api_credential && canRequestJobs(me.data?.role) && (
+        <ReadinessPanel deviceId={deviceId} />
       )}
     </section>
   );

@@ -6,7 +6,8 @@ topologia, orquestração de firmware, provisionamento de storage e compliance.
 Estado atual: **fase 8**. Inclui autenticação com JWT e RBAC, inventário de dispositivos,
 descoberta automática por SNMP v2c e v3, por SSH (CLI) e pela API REST dos arrays de storage
 (NetApp ONTAP), inventário físico, conformidade de firmware, estado de saúde, topologia, jobs com
-aprovação a quatro olhos para upgrades de firmware e **provisionamento de storage** (criar,
+aprovação a quatro olhos para upgrades de firmware (Cisco e Arista por SSH, **NetApp ONTAP pela
+API, com verificações de prontidão do storage**) e **provisionamento de storage** (criar,
 redimensionar e apagar volumes NFS/iSCSI), tarefas em segundo plano (Celery), migrações Alembic e
 logs JSON.
 
@@ -317,6 +318,7 @@ Tempos de espera (`.env`):
 | `UPGRADE_RELOAD_WAIT_SECONDS` | 120 | espera antes de voltar a tentar o login |
 | `UPGRADE_POLL_INTERVAL_SECONDS` | 30 | intervalo entre tentativas |
 | `UPGRADE_RELOAD_TIMEOUT_SECONDS` | 1800 | prazo para o equipamento voltar |
+| `ONTAP_UPDATE_TIMEOUT_SECONDS` | 18000 | prazo para o update de um cluster ONTAP (todos os nós) |
 
 O `beat` arranca os jobs agendados à hora marcada e falha os que perderam a janela. Também volta a
 enviar jobs que o worker nunca recebeu e marca como falhados os jobs cujo worker morreu a meio, o que
@@ -350,6 +352,99 @@ correlacionar pedidos entre serviços. `LOG_FORMAT=console` dá uma saída legí
 ```json
 {"method": "POST", "path": "/api/v1/devices", "status": 201, "duration_ms": 13.3, "event": "request", "request_id": "demo-42", "level": "info", "logger": "dcm.http", "timestamp": "2026-12-11T18:32:39.996691Z"}
 ```
+
+### Upgrade de NetApp ONTAP (pela API)
+
+Os clusters ONTAP são atualizados pela API REST, com a mesma credencial API da descoberta, e não
+por SSH. O pedido, a aprovação, a janela de manutenção e o registo funcionam como nos switches.
+
+1. Em **Firmware → Images**, registe o pacote com:
+   - fabricante `NetApp` e plataforma **NetApp ONTAP (REST API)**;
+   - a versão como o ONTAP a mostra (`9.15.1`, `9.14.1P6`);
+   - o nome do pacote (`9151_q_image.tgz`);
+   - o URL http(s) de onde o cluster o descarrega. O URL fica vazio se o pacote já estiver no
+     cluster.
+
+   O MD5 não se usa: o ONTAP verifica a assinatura do pacote.
+2. Com uma baseline `NetApp`, os clusters aparecem na conformidade e o botão **Upgrade** abre o
+   pedido já com o pacote certo.
+3. O job executa estes passos:
+
+| Passo | Pedido à API | O que verifica ou faz |
+|---|---|---|
+| pré-verificações | `GET /api/cluster/software`, `/cluster/nodes`, `/cluster/software/packages` | versão atual, nenhum update já em curso, todos os nós `up`, se o pacote já está no cluster |
+| download | `POST /api/cluster/software/download` | o cluster descarrega o pacote do URL |
+| verificações do ONTAP | `PATCH /api/cluster/software?validate_only=true` | as verificações do próprio ONTAP |
+| update | `PATCH /api/cluster/software {version}` | update automático sem paragem, nó a nó (takeover/giveback), acompanhado até terminar |
+| pós-verificação | `GET /api/cluster/software` | todos os nós com a versão nova |
+
+O que acontece em cada caso:
+- **Erros e avisos das verificações do ONTAP:** um erro para o job antes do update. Os avisos ficam
+  no registo e o update avança. O aviso mais comum pede verificações manuais.
+- **Dry run:** só lê do cluster. Se o pacote já estiver lá, também corre as verificações do ONTAP,
+  que não mudam nada.
+- **Sem "Start the update":** o job descarrega o pacote e corre as verificações. O update fica pronto
+  para outra janela.
+- **Pausa por erro:** se o ONTAP pausar o update (`paused_on_error`), o job falha com a mensagem do
+  array. Um job novo recusa arrancar enquanto houver um update pausado. Retome-o ou cancele-o no
+  ONTAP.
+- **Parar o job durante o update:** o update fica **pausado** no array (`action=pause`).
+- **Fim do job:** uma descoberta regista a versão nova e o histórico de firmware. Também corre depois
+  de um update que parou a meio.
+- **Jobs no mesmo array:** um array com um upgrade ativo não aceita jobs de storage, e vice-versa.
+
+O simulador ONTAP também imita o update. Descarrega `9151_q_image.tgz` (9.15.1), `9141P6_q_image.tgz`
+(9.14.1P6) e `9131P8_q_image.tgz` (9.13.1P8, recusado por ser anterior), de qualquer URL. Cada nó demora
+`--seconds-per-node` segundos (5 por omissão). Com `--scenario degraded`, o simulador arranca com problemas
+para as verificações de prontidão: caminhos SAN só por um nó, LIF fora de casa, sessão SMB sem CA e disco avariado.
+
+### Verificações de prontidão do storage antes do upgrade
+
+São verificações só de leitura, pela API REST, para saber se um cluster ONTAP está em condições de
+ser atualizado. Correm de três formas:
+
+- **No job de upgrade.** Correm nas pré-verificações, também em dry run. Qualquer erro para o job
+  antes de mudar alguma coisa. Depois do update correm de novo, até 5 vezes com intervalo
+  `UPGRADE_POLL_INTERVAL_SECONDS`, para confirmar o giveback, as LIFs em casa e os caminhos
+  repostos. Se houver erro nessa altura, o job fica `failed` mas com a versão nova registada.
+- **Na página do array.** No bloco Storage, o botão **Check upgrade readiness** está disponível
+  para todos os papéis menos `viewer`.
+  - Na API: `POST /api/v1/storage/systems/{id}/readiness`.
+- **Como script, sem a aplicação.** Útil antes de registar o array:
+
+  ```bash
+  docker compose exec backend python -m app.storage.readiness 10.0.0.10 --user admin --insecure
+  ```
+
+  - A palavra-passe vem de `ONTAP_PASSWORD` ou é pedida no terminal.
+  - Use `--insecure` só se o certificado do cluster não for de confiança.
+  - Código de saída: `0` sem erros, `1` com erros, `2` se o array não respondeu ou recusou o login.
+
+| Área | O que verifica | Erro | Aviso |
+|---|---|---|---|
+| Cluster | nós `up` e membros, mesma versão, nenhum update em curso | nó em baixo, update em curso | versões diferentes, cluster de um nó |
+| HA | storage failover, parceiro, estado do takeover e do giveback, interconnect, service processor | failover desligado, takeover feito ou impossível, giveback pendente ou falhado, interconnect em baixo | SP offline |
+| Agregados | online e no nó de origem (`home_node`) | offline, agregado no parceiro (giveback incompleto) | — |
+| Volumes e LUNs | estado | volume em erro | volume offline, LUN não online |
+| Discos | avarias e reconstruções | reconstrução ou cópia RAID em curso | disco avariado |
+| Rede | LIFs `up` e na porta de origem; LIFs NAS com failover e porta `up` no parceiro no mesmo broadcast domain; portas | LIF em baixo, LIF NAS sem porta no parceiro, porta de cluster em baixo | LIF fora de casa, LIF NAS sem failover, porta de dados em baixo |
+| Caminhos SAN | cada iniciador de um igroup com LUNs mapeados tem sessões iSCSI ou logins FC pelos **dois nós** do par HA dono dos LUNs | caminhos só por um nó (o host perde os LUNs no takeover) | iniciador sem sessões, só um caminho por nó |
+| SMB | sessões sem continuous availability | — | há sessões que caem por momentos em cada takeover |
+| SnapMirror | relações saudáveis e sem transferências | — | relação não saudável, transferência em curso |
+| Eventos | EMS `emergency` e `alert` das últimas 24 h | — | há eventos |
+| AutoSupport | ligado | — | desligado |
+
+Notas:
+- O array vê as sessões de cada host, não o multipathing do host. Em cada host confirme que todos
+  os caminhos estão ativos e as definições das NetApp Host Utilities:
+  - Linux: `multipath -ll`;
+  - Windows: `mpclaim -s -d`;
+  - ESXi: `esxcli storage nmp device list`.
+- Com SnapMirror, atualize primeiro os clusters de destino e confirme a compatibilidade de versões.
+- As verificações do próprio ONTAP (`validate_only`) correm à parte no job, quando o pacote já está
+  no cluster.
+- Se a API não deixar ler uma área, essa área aparece como "could not be checked". É um erro nas
+  áreas Cluster, HA, Agregados, Rede e Caminhos SAN, e um aviso nas restantes.
 
 ## Storage (NetApp ONTAP)
 
