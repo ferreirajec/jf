@@ -34,6 +34,15 @@ class Settings(BaseSettings):
     snmp_retries: int = 1
     ssh_timeout_seconds: int = 15
 
+    # Jobs and firmware upgrades
+    job_require_approval: bool = True  # dry runs never need approval
+    job_allow_self_approval: bool = False  # four-eyes: the requester cannot approve
+    job_time_limit_seconds: int = 6 * 3600
+    upgrade_copy_timeout_seconds: int = 3600
+    upgrade_reload_wait_seconds: int = 120  # before trying to log in again
+    upgrade_poll_interval_seconds: int = 30
+    upgrade_reload_timeout_seconds: int = 1800  # until the device must be back
+
     # Initial admin, created on startup when no user exists yet.
     first_admin_username: str = "admin"
     first_admin_password: str | None = None

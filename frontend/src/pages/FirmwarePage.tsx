@@ -3,6 +3,7 @@ import { FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
 import { ComplianceBadge, complianceLabel } from "../components/ComplianceBadge";
 import { Field, inputClass } from "../components/Field";
+import { ImagesSection } from "../components/ImagesSection";
 import { api } from "../services/api";
 import {
   COMPLIANCE_STATUSES,
@@ -12,6 +13,7 @@ import {
   type DeviceType,
 } from "../types/api";
 import { formatDate } from "../utils/format";
+import { canManageFirmware, canRequestJobs } from "../utils/roles";
 
 const DEVICE_TYPES: DeviceType[] = ["switch", "router", "firewall", "san-switch", "storage", "server", "other"];
 
@@ -65,6 +67,8 @@ export function FirmwarePage() {
   const [form, setForm] = useState<FormState>(EMPTY);
   const [editing, setEditing] = useState<number | "new" | null>(null);
 
+  const me = useQuery({ queryKey: ["me"], queryFn: api.me });
+  const canPlan = canRequestJobs(me.data?.role);
   const report = useQuery({ queryKey: ["firmware", "compliance"], queryFn: () => api.compliance() });
   const baselines = useQuery({ queryKey: ["firmware", "baselines"], queryFn: api.listBaselines });
 
@@ -126,14 +130,14 @@ export function FirmwarePage() {
         <table className="w-full text-sm">
           <thead className="text-left text-slate-500">
             <tr>
-              {["Device", "Vendor", "Model", "Running", "Target", "Baseline", "Status", "Last discovered"].map((h) => (
+              {["Device", "Vendor", "Model", "Running", "Target", "Baseline", "Status", "Last discovered", ""].map((h) => (
                 <th key={h} className="py-1 font-medium">{h}</th>
               ))}
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && (
-              <tr><td colSpan={8} className="py-3 text-slate-500">No devices.</td></tr>
+              <tr><td colSpan={9} className="py-3 text-slate-500">No devices.</td></tr>
             )}
             {rows.map((d) => (
               <tr key={d.device_id} className="border-t">
@@ -147,11 +151,23 @@ export function FirmwarePage() {
                 <td className="py-1.5">{d.baseline_name ?? "—"}</td>
                 <td className="py-1.5"><ComplianceBadge status={d.status} /></td>
                 <td className="py-1.5 text-slate-600">{formatDate(d.last_discovered_at)}</td>
+                <td className="py-1.5 text-right">
+                  {canPlan && d.status === "non-compliant" && d.target_version && (
+                    <Link
+                      to={`/jobs/new?device=${d.device_id}&version=${encodeURIComponent(d.target_version)}`}
+                      className="whitespace-nowrap text-emerald-700 hover:underline"
+                    >
+                      Upgrade
+                    </Link>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </section>
+
+      <ImagesSection canManage={canManageFirmware(me.data?.role)} canPlan={canPlan} />
 
       <section className="rounded-lg bg-white p-4 shadow">
         <div className="mb-3 flex items-center justify-between">

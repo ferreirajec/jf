@@ -6,6 +6,13 @@ import { useAuth } from "../store/auth";
 export function Layout() {
   const { accessToken, logout } = useAuth();
   const me = useQuery({ queryKey: ["me"], queryFn: api.me, enabled: !!accessToken });
+  const jobs = useQuery({
+    queryKey: ["jobs", "summary"],
+    queryFn: api.jobSummary,
+    enabled: !!accessToken,
+    refetchInterval: 30_000,
+  });
+  const awaiting = jobs.data?.awaiting_my_approval ?? 0;
   // The map uses the whole width of the window.
   const wide = useLocation().pathname.startsWith("/topology");
 
@@ -25,6 +32,17 @@ export function Layout() {
             </NavLink>
             <NavLink to="/firmware" className={({ isActive }) => (isActive ? "underline" : "")}>
               Firmware
+            </NavLink>
+            <NavLink to="/jobs" className={({ isActive }) => (isActive ? "underline" : "")}>
+              Jobs
+              {awaiting > 0 && (
+                <span
+                  className="ml-1 rounded-full bg-amber-400 px-1.5 text-xs font-semibold text-slate-900"
+                  title={`${awaiting} waiting for your approval`}
+                >
+                  {awaiting}
+                </span>
+              )}
             </NavLink>
             <NavLink to="/credentials" className={({ isActive }) => (isActive ? "underline" : "")}>
               Credentials

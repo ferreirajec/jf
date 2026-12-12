@@ -105,8 +105,30 @@ print(json.dumps(body))' |
   [ "$STATUS" = success ]
   curl -fsS "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN" |
     python3 -c 'import json,sys; d=json.load(sys.stdin); print("  ", d["discovery_plugin"], d["vendor"], d["model"], d["firmware_version"]); assert d["status"] == "online" and d["firmware_version"]'
+  # Firmware pre-check (dry run): no approval, read-only commands through the worker.
+  PLAT=$(curl -fsS "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN" |
+    python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["ssh_platform"] or "cisco_ios")')
+  VENDOR=$(curl -fsS "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["vendor"])')
+  IMAGE=$(curl -fsS -X POST "$API/firmware/images" -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' \
+    -d "{\"vendor\":\"$VENDOR\",\"platform\":\"$PLAT\",\"version\":\"99.1.1\",\"filename\":\"smoke-test.bin\",\"source_url\":\"http://files.example.invalid/smoke-test.bin\"}" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  JOB=$(curl -fsS -X POST "$API/jobs/firmware-upgrade" -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' \
+    -d "{\"image_id\":$IMAGE,\"device_ids\":[$DEV],\"dry_run\":true}" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  for _ in $(seq 1 45); do
+    JSTATUS=$(curl -fsS "$API/jobs/$JOB" -H "Authorization: Bearer $TOKEN" |
+      python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')
+    case "$JSTATUS" in succeeded|failed|cancelled) break ;; esac
+    sleep 2
+  done
+  curl -fsS "$API/jobs/$JOB" -H "Authorization: Bearer $TOKEN" |
+    python3 -c 'import json,sys; j=json.load(sys.stdin); t=j["targets"][0]; print("   pre-check job:", j["status"], "-", t["message"]); assert j["status"] == "succeeded"'
   curl -fsS -X DELETE "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN"
   curl -fsS -X DELETE "$API/credentials/$CRED" -H "Authorization: Bearer $TOKEN"
+  curl -fsS -X DELETE "$API/firmware/images/$IMAGE" -H "Authorization: Bearer $TOKEN"
   echo "  OK"
 fi
 

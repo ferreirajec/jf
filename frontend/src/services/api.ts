@@ -10,15 +10,24 @@ import type {
   DeviceCreate,
   DeviceFirmware,
   DeviceHealth,
+  DeviceJob,
   DeviceUpdate,
   DiscoveryRun,
+  FirmwareImage,
+  FirmwareImageInput,
   HealthStatus,
   HealthSummary,
+  ImageDevice,
   InventoryItem,
+  JobDetail,
+  Job,
+  JobStatus,
+  JobSummary,
   Neighbor,
   Page,
   TokenPair,
   Topology,
+  UpgradeJobCreate,
   User,
 } from "../types/api";
 
@@ -132,4 +141,31 @@ export const api = {
   updateBaseline: (id: number, body: Partial<BaselineInput>) =>
     request<Baseline>(`/firmware/baselines/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteBaseline: (id: number) => request<void>(`/firmware/baselines/${id}`, { method: "DELETE" }),
+
+  listImages: () => request<FirmwareImage[]>("/firmware/images"),
+  createImage: (body: FirmwareImageInput) =>
+    request<FirmwareImage>("/firmware/images", { method: "POST", body: JSON.stringify(body) }),
+  updateImage: (id: number, body: Partial<FirmwareImageInput>) =>
+    request<FirmwareImage>(`/firmware/images/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteImage: (id: number) => request<void>(`/firmware/images/${id}`, { method: "DELETE" }),
+  imageDevices: (id: number) => request<ImageDevice[]>(`/firmware/images/${id}/devices`),
+
+  listJobs: (params: { status?: JobStatus; active?: boolean; limit?: number } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.status) qs.set("status", params.status);
+    if (params.active !== undefined) qs.set("active", String(params.active));
+    if (params.limit) qs.set("limit", String(params.limit));
+    return request<Page<Job>>(`/jobs?${qs}`);
+  },
+  jobSummary: () => request<JobSummary>("/jobs/summary"),
+  getJob: (id: number) => request<JobDetail>(`/jobs/${id}`),
+  createUpgradeJob: (body: UpgradeJobCreate) =>
+    request<JobDetail>("/jobs/firmware-upgrade", { method: "POST", body: JSON.stringify(body) }),
+  approveJob: (id: number, comment?: string) =>
+    request<JobDetail>(`/jobs/${id}/approve`, { method: "POST", body: JSON.stringify({ comment: comment || null }) }),
+  rejectJob: (id: number, comment: string) =>
+    request<JobDetail>(`/jobs/${id}/reject`, { method: "POST", body: JSON.stringify({ comment }) }),
+  cancelJob: (id: number, comment?: string) =>
+    request<JobDetail>(`/jobs/${id}/cancel`, { method: "POST", body: JSON.stringify({ comment: comment || null }) }),
+  deviceJobs: (id: number) => request<DeviceJob[]>(`/devices/${id}/jobs`),
 };
