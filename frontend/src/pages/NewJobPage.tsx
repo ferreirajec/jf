@@ -93,7 +93,7 @@ export function NewJobPage() {
         <h1 className="text-xl font-semibold">New firmware upgrade</h1>
         <p className="text-sm text-slate-500">
           {image?.platform === "netapp_ontap"
-            ? "Each cluster is updated through the ONTAP REST API: pre-checks, package download, ONTAP's update checks, then an automated non-disruptive update node by node (takeover and giveback), and a check of the version every node runs."
+            ? "Each cluster is updated through the ONTAP REST API: pre-checks with the storage health checks (HA, takeover and giveback, aggregates, LIFs, SAN paths through both nodes, disks…; any error stops the job), package download, ONTAP's update checks, then an automated non-disruptive update node by node (takeover and giveback), and the version and health checks again."
             : "Each device is upgraded over SSH: pre-checks, copy and MD5 check, boot image, reload, and a check of the version it comes back with."}{" "}
           Devices are upgraded {concurrency === 1 ? "one at a time" : `${concurrency} at a time`}.
         </p>

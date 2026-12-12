@@ -181,6 +181,9 @@ print(json.dumps({"device_id": s["device_id"], "operation": "create-volume", "sv
   done
   curl -fsS "$API/jobs/$JOB" -H "Authorization: Bearer $TOKEN" |
     python3 -c 'import json,sys; j=json.load(sys.stdin); t=j["targets"][0]; print("   storage dry run:", j["status"], "-", t["message"]); assert j["status"] == "succeeded"'
+  # Update readiness: HA, aggregates, LIFs, SAN paths... read-only.
+  curl -fsS -X POST "$API/storage/systems/$DEV/readiness" -H "Authorization: Bearer $TOKEN" |
+    python3 -c 'import json,sys; r=json.load(sys.stdin); print("   readiness:", "ready" if r["ready"] else "NOT ready", "-", r["summary"]); assert r["checks"]'
   # ONTAP update pre-check (dry run): reads the cluster version, nodes and packages only.
   IMAGE=$(curl -fsS -X POST "$API/firmware/images" -H "Authorization: Bearer $TOKEN" \
     -H 'Content-Type: application/json' \

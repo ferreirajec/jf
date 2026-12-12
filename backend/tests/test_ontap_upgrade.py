@@ -90,8 +90,11 @@ async def test_dry_run_reads_only(client, users, sim, queued_jobs):
     assert await _run(job["id"]) == "succeeded"
     t = await _target(client, users["op"], job["id"])
     assert t["message"] == (
-        f"pre-checks passed: 9.14.1P3 → 9.15.1, 2 node(s); package would be downloaded from {URL}"
+        f"pre-checks passed: 9.14.1P3 → 9.15.1, 2 node(s); package would be downloaded from {URL}; "
+        "health checks: no errors or warnings"
     )
+    assert "Storage health checks before the update: no errors or warnings" in t["log"]
+    assert "[ok] SAN paths: 1 initiator with paths through both nodes" in t["log"]
     assert t["version_before"] == "9.14.1P3"
     assert _changes(sim) == []
 
@@ -115,6 +118,7 @@ async def test_update_with_approval(client, users, sim, queued_jobs):
     assert "[warning] Manual checks" in log
     assert "update completed" in log
     assert "Discovery after the update: success" in log
+    assert "Storage health checks after the update: no errors or warnings" in log
     assert _changes(sim) == [
         "POST /api/cluster/software/download",
         "PATCH /api/cluster/software",  # validate_only
@@ -154,7 +158,8 @@ async def test_stage_only(client, users, sim, queued_jobs, monkeypatch):
     assert await _run(job["id"]) == "succeeded"
     t = await _target(client, users["op"], job["id"])
     assert t["message"].endswith(
-        "package already on the cluster; update checks passed (1 warning(s): Manual checks)"
+        "package already on the cluster; health checks: no errors or warnings; "
+        "update checks passed (1 warning(s): Manual checks)"
     )
 
 

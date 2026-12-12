@@ -550,6 +550,23 @@ export interface StorageSystemDetail extends StorageSystem {
   luns: StorageLun[];
 }
 
+export type ReadinessStatus = "ok" | "info" | "warning" | "error";
+
+export interface ReadinessCheck {
+  area: string;
+  status: ReadinessStatus;
+  detail: string;
+}
+
+export interface ReadinessReport {
+  device_id: number;
+  hostname: string;
+  checked_at: string;
+  ready: boolean;
+  summary: string;
+  checks: ReadinessCheck[];
+}
+
 export interface StorageJobCreate {
   device_id: number;
   operation: StorageOperation;

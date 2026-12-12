@@ -77,7 +77,7 @@ class Progress:
 
 @dataclass(frozen=True)
 class Outcome:
-    status: str  # succeeded | skipped
+    status: str  # succeeded | skipped | failed (ONTAP: updated, but post-update checks failed)
     message: str
     version_before: str | None
     version_after: str | None

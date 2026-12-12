@@ -162,3 +162,20 @@ class StorageSystemDetail(StorageSystemOut):
     svms: list[SvmOut]
     volumes: list[VolumeOut]
     luns: list[LunOut]
+
+
+class ReadinessCheckOut(BaseModel):
+    area: str
+    status: str  # ok | info | warning | error
+    detail: str
+
+
+class ReadinessOut(BaseModel):
+    """Read-only checks of an ONTAP cluster before an update."""
+
+    device_id: int
+    hostname: str
+    checked_at: datetime
+    ready: bool
+    summary: str
+    checks: list[ReadinessCheckOut]

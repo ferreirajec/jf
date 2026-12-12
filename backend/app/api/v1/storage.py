@@ -10,8 +10,9 @@ from sqlalchemy import func, or_, select
 from app.api.deps import CurrentUser, DbSession
 from app.api.v1.jobs import _detail
 from app.core.config import get_settings
-from app.jobs.service import JobError
+from app.jobs.service import REQUESTER_ROLES, JobError, utcnow
 from app.models import (
+    Credential,
     Device,
     Job,
     JobKind,
@@ -26,6 +27,8 @@ from app.schemas.job import JobDetail
 from app.schemas.storage import (
     LunOut,
     PoolOut,
+    ReadinessCheckOut,
+    ReadinessOut,
     StorageJobCreate,
     StorageSummary,
     StorageSystemDetail,
@@ -33,8 +36,10 @@ from app.schemas.storage import (
     SvmOut,
     VolumeOut,
 )
-from app.storage.base import GIB
+from app.storage.base import GIB, StorageError
 from app.storage.jobs import StorageRequest, create_storage_job
+from app.storage.readiness import check_readiness
+from app.storage.service import driver_for_device
 
 router = APIRouter(tags=["storage"])
 
@@ -268,3 +273,40 @@ async def create_storage(db: DbSession, user: CurrentUser, body: StorageJobCreat
     except JobError as exc:
         raise HTTPException(exc.status_code, exc.message) from None
     return await _detail(db, job, user)
+
+
+@router.post("/storage/systems/{device_id}/readiness", response_model=ReadinessOut)
+async def storage_readiness(db: DbSession, user: CurrentUser, device_id: int) -> ReadinessOut:
+    """Checks, read-only, whether the cluster is in a state to be updated: HA, takeover and
+    giveback, aggregates, LIFs, SAN paths through both nodes, disks, SMB, SnapMirror..."""
+    if user.role not in REQUESTER_ROLES:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Your role cannot run checks on devices")
+    device = await db.get(Device, device_id)
+    if device is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Device not found")
+    if (device.api_platform or "netapp_ontap") != "netapp_ontap":  # empty: the default, ONTAP
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "The checks are for NetApp ONTAP arrays"
+        )
+    credential = (
+        await db.get(Credential, device.api_credential_id) if device.api_credential_id else None
+    )
+    if credential is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "The device has no API credential"
+        )
+    try:
+        async with driver_for_device(device, credential, timeout=60) as driver:
+            report = await check_readiness(driver)
+    except StorageError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"{device.hostname}: {exc}") from None
+    return ReadinessOut(
+        device_id=device.id,
+        hostname=device.hostname,
+        checked_at=utcnow(),
+        ready=report.ready,
+        summary=report.summary(),
+        checks=[
+            ReadinessCheckOut(area=c.area, status=c.status, detail=c.detail) for c in report.checks
+        ],
+    )

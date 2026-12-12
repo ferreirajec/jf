@@ -2,12 +2,15 @@
 
 Steps, with the names the job page shows:
 
-    pre-checks   cluster version, update not already running, every node up, package present
+    pre-checks   cluster version, update not already running, every node up, package present,
+                 and the storage health checks of app.storage.readiness (HA, takeover /
+                 giveback, aggregates, LIFs, SAN paths through both nodes, disks...)
     copy         POST /api/cluster/software/download (the cluster fetches the package)
     verify       PATCH /api/cluster/software?validate_only=true: ONTAP's own update checks
     upgrade      PATCH /api/cluster/software {version}: automated non-disruptive update,
                  node by node (takeover / giveback), followed until it completes
-    post-checks  every node runs the new version
+    post-checks  every node runs the new version, and the health checks again (giveback
+                 done, LIFs home, host paths back)
 
 A dry run stops after the pre-checks, and also runs the update checks when the package is
 already on the cluster (they change nothing). Without "reload" the job stops after the
@@ -40,6 +43,7 @@ from app.models import (
 )
 from app.storage.base import Hooks, StorageError
 from app.storage.ontap import OntapDriver, _get
+from app.storage.readiness import Report, check_readiness
 from app.storage.service import driver_for_device
 
 logger = structlog.get_logger("dcm.storage")
@@ -61,6 +65,7 @@ class UpdateTimes:
     copy_timeout: float = 3600
     poll_interval: float = 30
     update_timeout: float = 5 * 3600
+    post_check_attempts: int = 5
 
 
 async def _software(driver: OntapDriver) -> dict:
@@ -117,6 +122,18 @@ async def _validate(driver: OntapDriver, version: str, hooks: Hooks, times: Upda
     )
 
 
+async def _health(driver: OntapDriver, hooks: Hooks, when: str) -> Report:
+    report = await check_readiness(driver)
+    await hooks.log(f"Storage health checks {when}: {report.summary()}\n{report.text()}")
+    return report
+
+
+def _first(report: Report) -> str:
+    errors = report.errors
+    more = f" (and {len(errors) - 2} more, see the log)" if len(errors) > 2 else ""
+    return "; ".join(f"{c.area}: {c.detail}" for c in errors[:2]) + more
+
+
 async def update_cluster(
     driver: OntapDriver, image: ImageSpec, options: Options, hooks: Hooks, times: UpdateTimes
 ) -> Outcome:
@@ -145,6 +162,9 @@ async def update_cluster(
         raise StorageError(
             f"package {image.version} is not on the cluster and the image has no URL"
         )
+    report = await _health(driver, hooks, "before the update")
+    if not report.ready:
+        raise StorageError("storage not ready for the update: " + _first(report))
 
     if options.dry_run:
         source = (
@@ -157,7 +177,7 @@ async def update_cluster(
         return Outcome(
             "succeeded",
             f"pre-checks passed: {before} → {image.version}, {len(nodes)} node(s); "
-            f"package {source}{checks}",
+            f"package {source}; health checks: {report.summary()}{checks}",
             before,
             None,
             PLATFORM,
@@ -235,6 +255,23 @@ async def update_cluster(
     if behind or not same_version(after, image.version):
         raise StorageError(
             f"after the update the cluster runs {after}; behind: {', '.join(behind) or '-'}"
+        )
+    for attempt in range(times.post_check_attempts):
+        # After the last giveback, LIFs revert and hosts log back in within a few minutes.
+        report = await _health(driver, hooks, "after the update")
+        if report.ready or attempt == times.post_check_attempts - 1:
+            break
+        await hooks.log(f"Checking again in {times.poll_interval:.0f} s\n")
+        await asyncio.sleep(times.poll_interval)
+    if not report.ready:
+        return Outcome(
+            "failed",
+            f"updated from {before} to {after}, but the health checks after the update "
+            f"found problems: {_first(report)}",
+            before,
+            after,
+            PLATFORM,
+            True,
         )
     return Outcome("succeeded", f"updated from {before} to {after}", before, after, PLATFORM, True)
 
