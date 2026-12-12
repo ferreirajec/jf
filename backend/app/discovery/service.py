@@ -27,10 +27,13 @@ from app.models import (
     InventoryItem,
     RunStatus,
 )
+from app.models.device import CREDENTIAL_COLUMNS
 from app.plugins import select_snmp_plugin
 from app.plugins.base import DiscoveryResult
 from app.plugins.health import overall_status
 from app.plugins.snmp_generic import SYS_DESCR, SYS_OBJECT_ID, text
+from app.storage.base import StorageError
+from app.storage.service import discover_api, store_storage
 
 logger = structlog.get_logger("dcm.discovery")
 
@@ -148,7 +151,7 @@ async def run_discovery(db: AsyncSession, run_id: int) -> DiscoveryRun:
     results: list[tuple[str, DiscoveryResult]] = []
     errors: list[str] = []
     try:
-        if device.credential_id is None and device.ssh_credential_id is None:
+        if not any(getattr(device, c) for c in CREDENTIAL_COLUMNS):
             errors.append("device has no credential")
         if device.credential_id is not None:
             credential = await db.get(Credential, device.credential_id)
@@ -182,6 +185,15 @@ async def run_discovery(db: AsyncSession, run_id: int) -> DiscoveryRun:
                 )
             except (SshError, TimeoutError) as exc:
                 errors.append(f"SSH: {exc or 'discovery timed out'}")
+        if device.api_credential_id is not None:
+            credential = await db.get(Credential, device.api_credential_id)
+            assert credential is not None
+            try:
+                results.append(
+                    await asyncio.wait_for(discover_api(device, credential), timeout=180)
+                )
+            except (StorageError, TimeoutError) as exc:
+                errors.append(f"API: {exc or 'discovery timed out'}")
     except Exception as exc:  # unexpected: record it and keep the worker alive
         log.exception("discovery crashed")
         device.last_discovery_error = f"internal error: {exc}"
@@ -254,6 +266,8 @@ async def _store(
         )
     if result.health is not None:
         await _store_health(db, device, result, log)
+    if result.storage is not None:
+        await store_storage(db, device, result.storage)
     # A partial success keeps the failed method's error visible on the run.
     partial = "; ".join(errors) or None
     device.last_discovery_error = partial
