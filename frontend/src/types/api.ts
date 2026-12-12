@@ -56,6 +56,10 @@ export interface Device {
   ssh_credential_id: number | null;
   ssh_port: number;
   ssh_platform: string | null;
+  api_credential_id: number | null;
+  api_port: number;
+  api_platform: string | null;
+  api_verify_tls: boolean;
   health_status: HealthStatus;
   health_checked_at: string | null;
   created_at: string;
@@ -66,7 +70,18 @@ export type DeviceCreate = Pick<Device, "hostname" | "management_ip" | "vendor" 
   Partial<
     Pick<
       Device,
-      "model" | "site" | "rack" | "credential_id" | "snmp_port" | "ssh_credential_id" | "ssh_port" | "ssh_platform"
+      | "model"
+      | "site"
+      | "rack"
+      | "credential_id"
+      | "snmp_port"
+      | "ssh_credential_id"
+      | "ssh_port"
+      | "ssh_platform"
+      | "api_credential_id"
+      | "api_port"
+      | "api_platform"
+      | "api_verify_tls"
     >
   >;
 
@@ -97,7 +112,7 @@ export interface DeviceHealth {
 
 export type HealthSummary = Record<HealthStatus, number>;
 
-export type CredentialKind = "snmp-v2c" | "snmp-v3" | "ssh";
+export type CredentialKind = "snmp-v2c" | "snmp-v3" | "ssh" | "api";
 export const AUTH_PROTOCOLS = ["MD5", "SHA", "SHA224", "SHA256", "SHA384", "SHA512"] as const;
 export const PRIV_PROTOCOLS = ["DES", "3DES", "AES", "AES192", "AES256"] as const;
 export type AuthProtocol = (typeof AUTH_PROTOCOLS)[number];
@@ -343,13 +358,33 @@ export interface UpgradeParams {
   copy_vrf: string | null;
 }
 
+export type StorageOperation = "create-volume" | "resize-volume" | "delete-volume";
+export type StorageProtocol = "nfs" | "iscsi" | "none";
+
+export interface StorageParams {
+  operation: StorageOperation;
+  platform: string;
+  svm: string;
+  name: string;
+  pool: string | null;
+  size_bytes: number | null;
+  protocol: StorageProtocol | null;
+  nfs_clients: string[];
+  initiators: string[];
+  os_type: string | null;
+  lun_size_bytes: number | null;
+}
+
+export type JobKind = "firmware-upgrade" | "storage-provision";
+
 export interface Job {
   id: number;
-  kind: string;
+  kind: JobKind;
   name: string;
   status: JobStatus;
   dry_run: boolean;
-  params: UpgradeParams;
+  /** UpgradeParams for firmware-upgrade jobs, StorageParams for storage-provision: see jobParams(). */
+  params: UpgradeParams & StorageParams;
   image_id: number | null;
   concurrency: number;
   max_failures: number;
@@ -427,4 +462,108 @@ export interface DeviceJob {
   version_after: string | null;
   created_at: string;
   finished_at: string | null;
+}
+
+// --- storage ----------------------------------------------------------------------------
+
+export interface StoragePool {
+  name: string;
+  state: string | null;
+  node: string | null;
+  size_bytes: number | null;
+  used_bytes: number | null;
+  available_bytes: number | null;
+}
+
+export interface StorageSvm {
+  name: string;
+  state: string | null;
+  protocols: string[];
+}
+
+export interface StorageVolume {
+  id: number;
+  device_id: number;
+  hostname: string | null;
+  name: string;
+  state: string | null;
+  svm: string | null;
+  pool: string | null;
+  size_bytes: number | null;
+  used_bytes: number | null;
+  available_bytes: number | null;
+  nas_path: string | null;
+  export_policy: string | null;
+  is_svm_root: boolean;
+  lun_count: number;
+  busy_job_id: number | null;
+}
+
+export interface StorageLun {
+  name: string;
+  state: string | null;
+  svm: string | null;
+  volume: string | null;
+  size_bytes: number | null;
+  os_type: string | null;
+  igroups: string[];
+}
+
+export interface StorageSystem {
+  device_id: number;
+  hostname: string;
+  management_ip: string;
+  vendor: string | null;
+  model: string | null;
+  firmware_version: string | null;
+  site: string | null;
+  status: DeviceStatus;
+  api_platform: string | null;
+  has_api_credential: boolean;
+  discovered_at: string | null;
+  pool_count: number;
+  svm_count: number;
+  volume_count: number;
+  lun_count: number;
+  size_bytes: number;
+  used_bytes: number;
+  available_bytes: number;
+  provisioned_bytes: number;
+}
+
+export interface StorageSummary {
+  systems: StorageSystem[];
+  size_bytes: number;
+  used_bytes: number;
+  available_bytes: number;
+  provisioned_bytes: number;
+  volume_count: number;
+  lun_count: number;
+  active_jobs: number;
+  max_pool_usage_percent: number;
+}
+
+export interface StorageSystemDetail extends StorageSystem {
+  pools: StoragePool[];
+  svms: StorageSvm[];
+  volumes: StorageVolume[];
+  luns: StorageLun[];
+}
+
+export interface StorageJobCreate {
+  device_id: number;
+  operation: StorageOperation;
+  svm: string;
+  name: string;
+  pool?: string | null;
+  size_gib?: number | null;
+  protocol?: StorageProtocol;
+  nfs_clients?: string[];
+  initiators?: string[];
+  os_type?: string;
+  lun_size_gib?: number | null;
+  dry_run: boolean;
+  scheduled_at?: string | null;
+  window_end?: string | null;
+  comment?: string | null;
 }

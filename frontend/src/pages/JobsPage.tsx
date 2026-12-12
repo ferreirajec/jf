@@ -6,6 +6,7 @@ import { api } from "../services/api";
 import { ACTIVE_JOB_STATUSES, type JobStatus } from "../types/api";
 import { formatDate } from "../utils/format";
 import { progressText } from "../utils/jobs";
+import { storageJobSummary } from "../utils/storage";
 import { canRequestJobs } from "../utils/roles";
 
 type Filter = "all" | "active" | "pending-approval" | "finished";
@@ -40,14 +41,19 @@ export function JobsPage() {
         <div>
           <h1 className="text-xl font-semibold">Jobs</h1>
           <p className="text-sm text-slate-500">
-            Firmware upgrades and pre-checks. An upgrade runs once someone other than the requester approves it; a
-            pre-check (dry run) only reads from the devices and starts right away.
+            Firmware upgrades and storage provisioning. A change runs once someone other than the requester approves it;
+            a pre-check (dry run) changes nothing and starts right away.
           </p>
         </div>
         {canRequestJobs(me.data?.role) && (
-          <Link to="/jobs/new" className="shrink-0 rounded bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700">
-            New upgrade
-          </Link>
+          <div className="flex shrink-0 gap-2">
+            <Link to="/storage" className="rounded border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100">
+              Provision storage
+            </Link>
+            <Link to="/jobs/new" className="rounded bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700">
+              New upgrade
+            </Link>
+          </div>
         )}
       </div>
 
@@ -95,7 +101,9 @@ export function JobsPage() {
                 <td className="py-1.5">
                   <Link to={`/jobs/${j.id}`} className="font-medium text-sky-700 hover:underline">{j.name}</Link>
                   {j.dry_run && <span className="ml-2 rounded bg-slate-100 px-1.5 text-xs text-slate-600">dry run</span>}
-                  <div className="font-mono text-xs text-slate-500">{j.params.filename}</div>
+                  <div className="font-mono text-xs text-slate-500">
+                    {j.kind === "storage-provision" ? storageJobSummary(j.params) : j.params.filename}
+                  </div>
                 </td>
                 <td className="py-1.5">
                   <JobStatusBadge status={j.status} />

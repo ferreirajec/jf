@@ -25,11 +25,13 @@ KIND_SECRETS = {
     CredentialKind.SNMP_V2C: {"community"},
     CredentialKind.SNMP_V3: {"auth_password", "priv_password"},
     CredentialKind.SSH: {"password", "private_key", "passphrase", "enable_secret"},
+    CredentialKind.API: {"password"},
 }
+USING_COLUMNS = (Device.credential_id, Device.ssh_credential_id, Device.api_credential_id)
 
 
 def _using(credential_id: int):
-    return or_(Device.credential_id == credential_id, Device.ssh_credential_id == credential_id)
+    return or_(*(column == credential_id for column in USING_COLUMNS))
 
 
 def _to_out(credential: Credential, count: int) -> CredentialOut:
@@ -61,7 +63,7 @@ async def _commit(db: DbSession) -> None:
 @router.get("", response_model=list[CredentialOut])
 async def list_credentials(db: DbSession, _: CurrentUser) -> list[CredentialOut]:
     counts: dict[int, int] = {}
-    for column in (Device.credential_id, Device.ssh_credential_id):
+    for column in USING_COLUMNS:
         rows = await db.execute(
             select(column, func.count()).where(column.is_not(None)).group_by(column)
         )

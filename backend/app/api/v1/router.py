@@ -1,6 +1,16 @@
 from fastapi import APIRouter
 
-from app.api.v1 import auth, credentials, devices, firmware, health, jobs, plugins, topology
+from app.api.v1 import (
+    auth,
+    credentials,
+    devices,
+    firmware,
+    health,
+    jobs,
+    plugins,
+    storage,
+    topology,
+)
 
 api_router = APIRouter()
 api_router.include_router(health.router)
@@ -10,4 +20,5 @@ api_router.include_router(credentials.router)
 api_router.include_router(plugins.router)
 api_router.include_router(firmware.router)
 api_router.include_router(topology.router)
+api_router.include_router(storage.router)
 api_router.include_router(jobs.router)

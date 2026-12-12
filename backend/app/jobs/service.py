@@ -117,12 +117,18 @@ def ineligible_reason(device: Device, image: FirmwareImage) -> str | None:
     return None
 
 
-async def busy_devices(db: AsyncSession, device_ids: list[int]) -> dict[int, int]:
-    """Devices already in an active job: {device_id: job_id}."""
+async def busy_devices(
+    db: AsyncSession, device_ids: list[int], kind: str = JobKind.FIRMWARE_UPGRADE
+) -> dict[int, int]:
+    """Devices already in an active job of this kind: {device_id: job_id}."""
     rows = await db.execute(
         select(JobTarget.device_id, JobTarget.job_id)
         .join(Job, Job.id == JobTarget.job_id)
-        .where(JobTarget.device_id.in_(device_ids), Job.status.in_(ACTIVE_JOB_STATUSES))
+        .where(
+            JobTarget.device_id.in_(device_ids),
+            Job.status.in_(ACTIVE_JOB_STATUSES),
+            Job.kind == kind,
+        )
     )
     return {device_id: job_id for device_id, job_id in rows.all()}
 
@@ -197,9 +203,15 @@ async def create_upgrade(db: AsyncSession, user: User, req: UpgradeRequest) -> J
         created_by_id=user.id,
         cancel_requested=False,
     )
+    return await submit(db, user, job, req.devices)
+
+
+async def submit(db: AsyncSession, user: User, job: Job, devices: list[Device]) -> Job:
+    """Save a new job with one target per device, then approve it automatically when no
+    approval is needed (dry runs, or approvals turned off)."""
     db.add(job)
     await db.flush()
-    for position, device in enumerate(req.devices):
+    for position, device in enumerate(devices):
         db.add(
             JobTarget(
                 job_id=job.id,
@@ -210,15 +222,15 @@ async def create_upgrade(db: AsyncSession, user: User, req: UpgradeRequest) -> J
                 log="",
             )
         )
-    event(db, job, "created", user, req.comment)
-    if req.dry_run or not get_settings().job_require_approval:
-        _start_status(job, now)
+    event(db, job, "created", user, job.comment)
+    if job.dry_run or not get_settings().job_require_approval:
+        _start_status(job, utcnow())
         event(
             db,
             job,
             "auto-approved",
             None,
-            "dry runs only read from the devices" if req.dry_run else "approval is not required",
+            "dry runs do not change anything" if job.dry_run else "approval is not required",
         )
     await db.commit()
     if job.status == JobStatus.QUEUED:
@@ -460,6 +472,16 @@ async def run_job(factory: SessionFactory, job_id: int) -> str | None:
 
 
 async def _run_target(factory: SessionFactory, job_id: int, target_id: int) -> str:
+    async with factory() as db:
+        kind = await db.scalar(select(Job.kind).where(Job.id == job_id))
+    if kind == JobKind.STORAGE:
+        from app.storage.jobs import run_storage_target
+
+        return await run_storage_target(factory, job_id, target_id)
+    return await _run_upgrade_target(factory, job_id, target_id)
+
+
+async def _run_upgrade_target(factory: SessionFactory, job_id: int, target_id: int) -> str:
     async with factory() as db:
         job = await db.get(Job, job_id)
         target = await db.get(JobTarget, target_id)

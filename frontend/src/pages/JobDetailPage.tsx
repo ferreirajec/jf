@@ -5,6 +5,13 @@ import { api } from "../services/api";
 import { ACTIVE_JOB_STATUSES, type JobAction, type JobDetail } from "../types/api";
 import { formatDate } from "../utils/format";
 import { STEP_LABELS, formatBytes, progressText } from "../utils/jobs";
+import { STORAGE_STEP_LABELS, formatCapacity } from "../utils/storage";
+
+const OPERATION_LABELS: Record<string, string> = {
+  "create-volume": "create volume",
+  "resize-volume": "resize volume",
+  "delete-volume": "delete volume",
+};
 
 const EVENT_LABELS: Record<string, string> = {
   created: "requested",
@@ -54,6 +61,8 @@ export function JobDetailPage() {
   if (!job.data) return <p className="text-slate-500">Loading…</p>;
   const j = job.data;
   const p = j.params;
+  const storage = j.kind === "storage-provision";
+  const steps = storage ? STORAGE_STEP_LABELS : STEP_LABELS;
 
   function onAction(action: JobAction) {
     if (action === "reject") {
@@ -63,7 +72,10 @@ export function JobDetailPage() {
     }
     if (action === "cancel") {
       const running = j.status === "running";
-      if (!confirm(running ? "Stop the job? The device in progress finishes its current step." : "Cancel this job?")) return;
+      const stopText = storage
+        ? "Stop the job? It stops before the change if it has not started it yet."
+        : "Stop the job? The device in progress finishes its current step.";
+      if (!confirm(running ? stopText : "Cancel this job?")) return;
       return act.mutate({ action });
     }
     act.mutate({ action, comment: prompt("Comment (optional)") ?? undefined });
@@ -107,36 +119,67 @@ export function JobDetailPage() {
       </div>
 
       <section className="rounded-lg bg-white p-4 shadow">
-        <dl className="grid grid-cols-4 gap-x-6 gap-y-3 text-sm">
-          <Info label="Image" value={`${p.vendor} ${p.version} (${p.platform})`} />
-          <Info label="File" value={p.filename} mono />
-          <Info label="Size" value={formatBytes(p.size_bytes)} />
-          <Info label="MD5" value={p.md5} mono />
-          <Info label="Source" value={p.source_url ?? "already on the devices"} mono />
-          <Info label="Reload" value={j.dry_run ? "no (dry run)" : p.reload ? "yes" : "no, staged only"} />
-          <Info label="Devices at a time" value={j.concurrency} />
-          <Info label="Stop after failures" value={j.max_failures || "never"} />
-          <Info label="Requested" value={`${j.created_by ?? "—"} · ${formatDate(j.created_at)}`} />
-          <Info label="Approved" value={j.approved_by ? `${j.approved_by} · ${formatDate(j.approved_at)}` : j.dry_run ? "not needed" : "—"} />
-          <Info label="Start" value={j.scheduled_at ? formatDate(j.scheduled_at) : "when approved"} />
-          <Info label="Window ends" value={j.window_end ? formatDate(j.window_end) : "—"} />
-          {p.copy_vrf && <Info label="Copy VRF" value={p.copy_vrf} />}
-          {j.comment && (
-            <div className="col-span-4">
-              <Info label="Comment" value={j.comment} />
-            </div>
-          )}
-        </dl>
+        {storage ? (
+          <dl className="grid grid-cols-4 gap-x-6 gap-y-3 text-sm">
+            <Info label="Operation" value={OPERATION_LABELS[p.operation] ?? p.operation} />
+            <Info label="Volume" value={`${p.svm}/${p.name}`} mono />
+            {p.operation !== "delete-volume" && <Info label={p.operation === "resize-volume" ? "New size" : "Size"} value={formatCapacity(p.size_bytes)} />}
+            {p.operation === "create-volume" && <Info label="Aggregate" value={p.pool} />}
+            {p.operation === "create-volume" && (
+              <Info
+                label="Access"
+                value={
+                  p.protocol === "nfs"
+                    ? `NFS export /${p.name} for ${p.nfs_clients.join(", ")}`
+                    : p.protocol === "iscsi"
+                      ? `iSCSI LUN of ${formatCapacity(p.lun_size_bytes)} (${p.os_type}) for ${p.initiators.join(", ")}`
+                      : "none"
+                }
+              />
+            )}
+            <Info label="Platform" value={p.platform} />
+            <Info label="Requested" value={`${j.created_by ?? "—"} · ${formatDate(j.created_at)}`} />
+            <Info label="Approved" value={j.approved_by ? `${j.approved_by} · ${formatDate(j.approved_at)}` : j.dry_run ? "not needed" : "—"} />
+            <Info label="Start" value={j.scheduled_at ? formatDate(j.scheduled_at) : "when approved"} />
+            <Info label="Window ends" value={j.window_end ? formatDate(j.window_end) : "—"} />
+            {j.comment && (
+              <div className="col-span-4">
+                <Info label="Comment" value={j.comment} />
+              </div>
+            )}
+          </dl>
+        ) : (
+          <dl className="grid grid-cols-4 gap-x-6 gap-y-3 text-sm">
+            <Info label="Image" value={`${p.vendor} ${p.version} (${p.platform})`} />
+            <Info label="File" value={p.filename} mono />
+            <Info label="Size" value={formatBytes(p.size_bytes)} />
+            <Info label="MD5" value={p.md5} mono />
+            <Info label="Source" value={p.source_url ?? "already on the devices"} mono />
+            <Info label="Reload" value={j.dry_run ? "no (dry run)" : p.reload ? "yes" : "no, staged only"} />
+            <Info label="Devices at a time" value={j.concurrency} />
+            <Info label="Stop after failures" value={j.max_failures || "never"} />
+            <Info label="Requested" value={`${j.created_by ?? "—"} · ${formatDate(j.created_at)}`} />
+            <Info label="Approved" value={j.approved_by ? `${j.approved_by} · ${formatDate(j.approved_at)}` : j.dry_run ? "not needed" : "—"} />
+            <Info label="Start" value={j.scheduled_at ? formatDate(j.scheduled_at) : "when approved"} />
+            <Info label="Window ends" value={j.window_end ? formatDate(j.window_end) : "—"} />
+            {p.copy_vrf && <Info label="Copy VRF" value={p.copy_vrf} />}
+            {j.comment && (
+              <div className="col-span-4">
+                <Info label="Comment" value={j.comment} />
+              </div>
+            )}
+          </dl>
+        )}
       </section>
 
       <section className="rounded-lg bg-white p-4 shadow">
         <div className="mb-3 flex items-baseline justify-between">
-          <h2 className="font-medium">Devices</h2>
+          <h2 className="font-medium">{storage ? "Array" : "Devices"}</h2>
           <span className="text-sm text-slate-500">{progressText(j)}</span>
         </div>
         <div className="space-y-2">
           {j.targets.map((t) => (
-            <details key={t.id} className="rounded border border-slate-200" open={t.status === "running" || t.status === "failed"}>
+            <details key={t.id} className="rounded border border-slate-200" open={storage || t.status === "running" || t.status === "failed"}>
               <summary className="flex cursor-pointer flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 text-sm">
                 <span className="w-40 font-medium">
                   {t.device_id ? (
@@ -146,11 +189,15 @@ export function JobDetailPage() {
                   )}
                 </span>
                 <JobStatusBadge status={t.status} />
-                {t.status === "running" && t.step && <span className="text-sky-700">{STEP_LABELS[t.step] ?? t.step}…</span>}
-                <span className="text-slate-600">
-                  {t.version_before ?? "—"}
-                  {t.version_after && t.version_after !== t.version_before && <> → <strong>{t.version_after}</strong></>}
-                </span>
+                {t.status === "running" && t.step && <span className="text-sky-700">{steps[t.step] ?? t.step}…</span>}
+                {!storage && (
+                  <span className="text-slate-600">
+                    {t.version_before ?? "—"}
+                    {t.version_after && t.version_after !== t.version_before && (
+                      <> → <strong>{t.version_after}</strong></>
+                    )}
+                  </span>
+                )}
                 <span className={`flex-1 ${t.status === "failed" ? "text-red-700" : "text-slate-600"}`}>{t.message}</span>
                 <span className="text-xs text-slate-500">{formatDate(t.finished_at ?? t.started_at)}</span>
               </summary>

@@ -132,4 +132,57 @@ print(json.dumps(body))' |
   echo "  OK"
 fi
 
+# Optional: storage array over its REST API (NetApp ONTAP or tests/ontapsim.py).
+# Set ONTAP_HOST, ONTAP_USER and ONTAP_PASSWORD (and ONTAP_PORT, ONTAP_VERIFY_TLS=false for a
+# self-signed certificate). Discovers the array and runs a provisioning dry run (no change).
+if [ -n "${ONTAP_HOST:-}" ]; then
+  echo "Storage API discovery of $ONTAP_HOST:${ONTAP_PORT:-443}:"
+  CRED=$(ONTAP_CRED_NAME="api-$HOST" python3 -c '
+import json, os
+print(json.dumps({"name": os.environ["ONTAP_CRED_NAME"], "kind": "api",
+                  "username": os.environ["ONTAP_USER"], "password": os.environ["ONTAP_PASSWORD"]}))' |
+    curl -fsS -X POST "$API/credentials" -H "Authorization: Bearer $TOKEN" \
+      -H 'Content-Type: application/json' -d @- |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  DEV=$(curl -fsS -X POST "$API/devices" -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' \
+    -d "{\"hostname\":\"api-$HOST\",\"management_ip\":\"$ONTAP_HOST\",\"vendor\":\"NetApp\",\"device_type\":\"storage\",\"api_credential_id\":$CRED,\"api_port\":${ONTAP_PORT:-443},\"api_verify_tls\":${ONTAP_VERIFY_TLS:-true}}" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  curl -fsS -X POST "$API/devices/$DEV/discover" -H "Authorization: Bearer $TOKEN" >/dev/null
+  STATUS=pending
+  for _ in $(seq 1 45); do
+    STATUS=$(curl -fsS "$API/devices/$DEV/discovery-runs" -H "Authorization: Bearer $TOKEN" |
+      python3 -c 'import json,sys; r=json.load(sys.stdin)[0]; print(r["status"]); r["error"] and print(r["error"], file=sys.stderr)')
+    [ "$STATUS" = success ] || [ "$STATUS" = failed ] && break
+    sleep 2
+  done
+  echo "  run: $STATUS"
+  [ "$STATUS" = success ]
+  # Pick a running SVM and the aggregate with the most free space for the dry run.
+  PLAN=$(curl -fsS "$API/storage/systems/$DEV" -H "Authorization: Bearer $TOKEN" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+print("  ", s["hostname"], s["model"], s["firmware_version"], "-", s["pool_count"], "aggregates,",
+      s["svm_count"], "SVMs,", s["volume_count"], "volumes", file=sys.stderr)
+svm = next(v["name"] for v in s["svms"] if v["state"] == "running")
+pool = max(s["pools"], key=lambda p: p["available_bytes"] or 0)["name"]
+print(json.dumps({"device_id": s["device_id"], "operation": "create-volume", "svm": svm,
+                  "name": "dcm_smoke_test", "pool": pool, "size_gib": 1, "protocol": "none",
+                  "dry_run": True}))')
+  JOB=$(echo "$PLAN" | curl -fsS -X POST "$API/jobs/storage" -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' -d @- |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  for _ in $(seq 1 45); do
+    JSTATUS=$(curl -fsS "$API/jobs/$JOB" -H "Authorization: Bearer $TOKEN" |
+      python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')
+    case "$JSTATUS" in succeeded|failed|cancelled) break ;; esac
+    sleep 2
+  done
+  curl -fsS "$API/jobs/$JOB" -H "Authorization: Bearer $TOKEN" |
+    python3 -c 'import json,sys; j=json.load(sys.stdin); t=j["targets"][0]; print("   storage dry run:", j["status"], "-", t["message"]); assert j["status"] == "succeeded"'
+  curl -fsS -X DELETE "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN"
+  curl -fsS -X DELETE "$API/credentials/$CRED" -H "Authorization: Bearer $TOKEN"
+  echo "  OK"
+fi
+
 echo "Smoke test passed."

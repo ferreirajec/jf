@@ -10,7 +10,7 @@ from app import models  # noqa: F401
 from app.core.config import get_settings
 from app.discovery.service import run_discovery
 from app.jobs.service import dispatch_due, run_job
-from app.models import Device, DiscoveryRun, JobTarget, RunStatus, TargetStatus
+from app.models import Device, DiscoveryRun, JobTarget, RunStatus, TargetStatus, has_credentials
 from app.workers.celery_app import celery_app
 
 logger = structlog.get_logger("dcm.worker")
@@ -57,7 +57,7 @@ async def _queue_stale(db) -> int:
     )
     devices = await db.scalars(
         select(Device).where(
-            or_(Device.credential_id.is_not(None), Device.ssh_credential_id.is_not(None)),
+            has_credentials(),
             or_(Device.last_discovered_at.is_(None), Device.last_discovered_at < cutoff),
             Device.id.not_in(active),
             Device.id.not_in(in_job),

@@ -72,12 +72,18 @@ jobs:
           cd backend && python -m tests.sshsim --host 0.0.0.0 --base-port 2200 > /tmp/sshsim.log 2>&1 &
           for _ in $(seq 1 20); do grep -q "arista_eos" /tmp/sshsim.log && break; sleep 1; done
           cat /tmp/sshsim.log
-      - name: Smoke test (web, API, worker, SNMP and SSH discovery, firmware pre-check)
+      - name: Start ONTAP (storage REST API) simulator on the host
+        run: |
+          pip install fastapi uvicorn cryptography
+          cd backend && python -m tests.ontapsim --host 0.0.0.0 --port 8443 > /tmp/ontapsim.log 2>&1 &
+          for _ in $(seq 1 20); do grep -q "listening" /tmp/ontapsim.log && break; sleep 1; done
+          cat /tmp/ontapsim.log
+      - name: Smoke test (web, API, worker, SNMP, SSH and API discovery, firmware and storage pre-checks)
         run: |
           # The host, as seen from the worker container, is its network gateway.
           GATEWAY=$(docker inspect "$(docker compose ps -q worker)" \
             -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}')
-          export SNMP_HOST=$GATEWAY SSH_HOST=$GATEWAY
+          export SNMP_HOST=$GATEWAY SSH_HOST=$GATEWAY ONTAP_HOST=$GATEWAY
           scripts/smoke-test.sh
         env:
           ADMIN_PASSWORD: change-me-now
@@ -89,6 +95,11 @@ jobs:
           SSH_USER: netops
           SSH_PASSWORD: sshpass123
           SSH_ENABLE_SECRET: enablepass123
+          # tests/ontapsim.py: self-signed certificate
+          ONTAP_PORT: "8443"
+          ONTAP_USER: admin
+          ONTAP_PASSWORD: netapp123!
+          ONTAP_VERIFY_TLS: "false"
       - name: Logs
         if: always()
         run: docker compose logs --no-color

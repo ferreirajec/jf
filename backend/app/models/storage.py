@@ -1,0 +1,61 @@
+"""What a storage array reports through its API, replaced at every discovery."""
+
+from datetime import datetime
+
+from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, String, func
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.session import Base
+
+
+class _DeviceOwned:
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[int] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(255))
+    uuid: Mapped[str | None] = mapped_column(String(64))
+    state: Mapped[str | None] = mapped_column(String(32))
+    discovered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class StoragePool(_DeviceOwned, Base):
+    """Where capacity comes from: an ONTAP aggregate, a pool on other arrays."""
+
+    __tablename__ = "storage_pools"
+
+    node: Mapped[str | None] = mapped_column(String(255))
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    used_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    available_bytes: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class StorageSvm(_DeviceOwned, Base):
+    """A storage virtual machine (ONTAP SVM / vserver): the tenant volumes belong to."""
+
+    __tablename__ = "storage_svms"
+
+    protocols: Mapped[list[str]] = mapped_column(JSON, default=list)  # nfs, cifs, iscsi, fcp
+
+
+class StorageVolume(_DeviceOwned, Base):
+    __tablename__ = "storage_volumes"
+
+    svm: Mapped[str | None] = mapped_column(String(255))
+    pool: Mapped[str | None] = mapped_column(String(255))
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    used_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    available_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    nas_path: Mapped[str | None] = mapped_column(String(255))  # junction path (NFS/SMB)
+    export_policy: Mapped[str | None] = mapped_column(String(255))
+    is_svm_root: Mapped[bool] = mapped_column(default=False)
+
+
+class StorageLun(_DeviceOwned, Base):
+    __tablename__ = "storage_luns"
+
+    svm: Mapped[str | None] = mapped_column(String(255))
+    volume: Mapped[str | None] = mapped_column(String(255))
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    os_type: Mapped[str | None] = mapped_column(String(32))
+    igroups: Mapped[list[str]] = mapped_column(JSON, default=list)

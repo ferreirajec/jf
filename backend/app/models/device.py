@@ -1,7 +1,7 @@
 import enum
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, ForeignKey, String, Text, func
+from sqlalchemy import ColumnElement, DateTime, Enum, ForeignKey, String, Text, func, or_
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -65,6 +65,14 @@ class Device(Base):
     # Netmiko device type (cisco_ios, cisco_nxos, arista_eos); None = autodetect.
     ssh_platform: Mapped[str | None] = mapped_column(String(32))
 
+    # Management REST API (storage arrays), alongside or instead of SNMP and SSH
+    api_credential_id: Mapped[int | None] = mapped_column(
+        ForeignKey("credentials.id", ondelete="RESTRICT"), index=True
+    )
+    api_port: Mapped[int] = mapped_column(default=443, server_default="443")
+    api_platform: Mapped[str | None] = mapped_column(String(32))  # e.g. netapp_ontap
+    api_verify_tls: Mapped[bool] = mapped_column(default=True, server_default="1")
+
     # Health: worst status of the last readings (ok, warning, critical, unknown).
     health_status: Mapped[str] = mapped_column(
         String(16), default="unknown", server_default="unknown", index=True
@@ -74,3 +82,11 @@ class Device(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+CREDENTIAL_COLUMNS = ("credential_id", "ssh_credential_id", "api_credential_id")
+
+
+def has_credentials() -> ColumnElement[bool]:
+    """Devices discovery can reach: with an SNMP, SSH or API credential."""
+    return or_(*(getattr(Device, c).is_not(None) for c in CREDENTIAL_COLUMNS))

@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 if TYPE_CHECKING:
     from app.discovery.snmp import SnmpClient
+    from app.storage.base import StorageInventory
 
 
 class PluginCategory(enum.StrEnum):
@@ -113,6 +114,8 @@ class DiscoveryResult:
     # None when health was not collected (e.g. SSH-only discovery); [] when the device
     # exposes no sensors.
     health: list[HealthSensorInfo] | None = None
+    # Pools, SVMs, volumes and LUNs of a storage array (API discovery only).
+    storage: StorageInventory | None = None
 
 
 class SnmpDiscoveryPlugin:

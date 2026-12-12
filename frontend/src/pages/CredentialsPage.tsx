@@ -53,6 +53,7 @@ const EMPTY: FormState = {
 function toRequest(f: FormState): CredentialCreate {
   const base = { name: f.name, kind: f.kind, description: f.description || undefined };
   if (f.kind === "snmp-v2c") return { ...base, community: f.community };
+  if (f.kind === "api") return { ...base, username: f.username, password: f.password };
   if (f.kind === "ssh")
     return {
       ...base,
@@ -121,7 +122,7 @@ export function CredentialsPage() {
         <div>
           <h1 className="text-xl font-semibold">Credentials</h1>
           <p className="text-sm text-slate-500">
-            SNMP and SSH access used for discovery. Community strings, passwords and keys are stored encrypted and never
+            SNMP, SSH and API (storage array) access used for discovery and jobs. Community strings, passwords and keys are stored encrypted and never
             shown again.
           </p>
         </div>
@@ -142,6 +143,7 @@ export function CredentialsPage() {
                 <option value="snmp-v3">SNMP v3</option>
                 <option value="snmp-v2c">SNMP v2c</option>
                 <option value="ssh">SSH (CLI)</option>
+                <option value="api">API (storage arrays)</option>
               </select>
             </Field>
             <Field label="Description">{input("description", "text", false)}</Field>
@@ -175,6 +177,15 @@ export function CredentialsPage() {
                 </Field>
               </div>
             </>
+          )}
+
+          {form.kind === "api" && (
+            <div className="grid grid-cols-3 gap-3">
+              <Field label="Username" hint="A REST API user on the array, e.g. ONTAP role admin or a custom one">
+                {input("username")}
+              </Field>
+              <Field label="Password">{input("password", "password")}</Field>
+            </div>
           )}
 
           {form.kind === "snmp-v2c" && (

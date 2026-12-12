@@ -35,6 +35,10 @@ class CredentialCreate(CredentialFields):
             if not self.community:
                 raise ValueError("community is required for SNMP v2c")
             return self
+        if self.kind == CredentialKind.API:
+            if not self.username or not self.password:
+                raise ValueError("username and password are required for an API credential")
+            return self
         if self.kind == CredentialKind.SSH:
             if not self.username:
                 raise ValueError("username is required for SSH")

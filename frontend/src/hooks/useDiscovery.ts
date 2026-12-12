@@ -12,7 +12,7 @@ export function useDiscovery(deviceId: number) {
       q.state.data?.some((r) => r.status === "pending" || r.status === "running") ? 1500 : false,
   });
 
-  // When the latest run finishes, refresh the device and its neighbours.
+  // When the latest run finishes, refresh the device, its neighbours and its storage.
   const latest = runs.data?.[0];
   const previous = useRef(latest?.status);
   useEffect(() => {
@@ -26,6 +26,7 @@ export function useDiscovery(deviceId: number) {
       qc.invalidateQueries({ queryKey: ["health-summary"] });
       qc.invalidateQueries({ queryKey: ["firmware"] });
       qc.invalidateQueries({ queryKey: ["devices"] });
+      qc.invalidateQueries({ queryKey: ["storage"] });
     }
   }, [latest?.status, deviceId, qc]);
 

@@ -12,6 +12,7 @@ class CredentialKind(enum.StrEnum):
     SNMP_V2C = "snmp-v2c"
     SNMP_V3 = "snmp-v3"
     SSH = "ssh"
+    API = "api"  # HTTPS REST API (storage arrays)
 
     @property
     def is_snmp(self) -> bool:
@@ -30,7 +31,7 @@ class Credential(Base):
         Enum(CredentialKind, values_callable=lambda e: [m.value for m in e], native_enum=False)
     )
     description: Mapped[str | None] = mapped_column(String(255))
-    # SNMPv3 (USM) user or SSH login; unused for v2c.
+    # SNMPv3 (USM) user, SSH or API login; unused for v2c.
     username: Mapped[str | None] = mapped_column(String(64))
     auth_protocol: Mapped[str | None] = mapped_column(String(16))
     priv_protocol: Mapped[str | None] = mapped_column(String(16))

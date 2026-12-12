@@ -18,6 +18,7 @@ from app.models import (
     DiscoveryRun,
     HealthSensor,
 )
+from app.models.device import CREDENTIAL_COLUMNS, has_credentials
 from app.models.discovery import RunStatus
 from app.models.user import Role, User
 from app.schemas.device import DeviceCreate, DeviceOut, DevicePage, DeviceUpdate
@@ -29,6 +30,7 @@ from app.schemas.discovery import (
     HealthSummaryOut,
     NeighborOut,
 )
+from app.storage.drivers import api_platforms
 
 router = APIRouter(prefix="/devices", tags=["devices"])
 logger = structlog.get_logger("dcm.api")
@@ -47,29 +49,34 @@ async def _get_or_404(db: DbSession, device_id: int) -> Device:
 
 
 async def _check_credentials(db: DbSession, data: dict) -> None:
-    """The SNMP credential must be an SNMP one, the SSH credential an SSH one."""
-    for field, want_ssh in (("credential_id", False), ("ssh_credential_id", True)):
+    """Each credential field takes its own kind: SNMP, SSH or API."""
+    for field, kinds, expected in (
+        ("credential_id", {CredentialKind.SNMP_V2C, CredentialKind.SNMP_V3}, "an SNMP"),
+        ("ssh_credential_id", {CredentialKind.SSH}, "an SSH"),
+        ("api_credential_id", {CredentialKind.API}, "an API"),
+    ):
         credential_id = data.get(field)
         if credential_id is None:
             continue
         credential = await db.get(Credential, credential_id)
         if credential is None:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Credential does not exist")
-        if (credential.kind == CredentialKind.SSH) != want_ssh:
-            expected = "an SSH" if want_ssh else "an SNMP"
+        if credential.kind not in kinds:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT, f"{field} must be {expected} credential"
             )
+    api_platform = data.get("api_platform")
+    if api_platform and api_platform not in api_platforms():
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"Unsupported API platform; use one of {', '.join(api_platforms())}",
+        )
     platform = data.get("ssh_platform")
     if platform and platform not in supported_platforms():
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             f"Unsupported SSH platform; use one of {', '.join(supported_platforms())}",
         )
-
-
-def has_credentials():
-    return or_(Device.credential_id.is_not(None), Device.ssh_credential_id.is_not(None))
 
 
 async def _commit(db: DbSession) -> None:
@@ -170,6 +177,11 @@ async def health_summary(db: DbSession, _: CurrentUser) -> HealthSummaryOut:
     return HealthSummaryOut(**counts)
 
 
+@router.get("/api-platforms", response_model=list[str])
+async def list_api_platforms(_: CurrentUser) -> list[str]:
+    return api_platforms()
+
+
 @router.get("/ssh-platforms", response_model=list[str])
 async def ssh_platforms(_: CurrentUser) -> list[str]:
     return supported_platforms()
@@ -198,7 +210,7 @@ async def update_device(db: DbSession, device_id: int, body: DeviceUpdate) -> De
     for field, value in data.items():
         if field == "management_ip" and value is not None:
             value = str(value)
-        if field in ("snmp_port", "ssh_port") and value is None:
+        if field in ("snmp_port", "ssh_port", "api_port", "api_verify_tls") and value is None:
             continue
         setattr(device, field, value)
     await _commit(db)
@@ -223,9 +235,10 @@ async def discover_device(
     db: DbSession, user: CurrentUser, device_id: int, _=can_discover
 ) -> DiscoveryRun:
     device = await _get_or_404(db, device_id)
-    if device.credential_id is None and device.ssh_credential_id is None:
+    if not any(getattr(device, c) for c in CREDENTIAL_COLUMNS):
         raise HTTPException(
-            status.HTTP_400_BAD_REQUEST, "Assign an SNMP or SSH credential to the device first"
+            status.HTTP_400_BAD_REQUEST,
+            "Assign an SNMP, SSH or API credential to the device first",
         )
     return await queue_discovery(db, device, "manual", user)
 

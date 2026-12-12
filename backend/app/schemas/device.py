@@ -21,6 +21,10 @@ class DeviceBase(BaseModel):
     ssh_credential_id: int | None = None
     ssh_port: int = Field(default=22, ge=1, le=65535)
     ssh_platform: str | None = Field(default=None, max_length=32)
+    api_credential_id: int | None = None
+    api_port: int = Field(default=443, ge=1, le=65535)
+    api_platform: str | None = Field(default=None, max_length=32)
+    api_verify_tls: bool = True
 
     @field_serializer("management_ip")
     def _ip(self, ip: IPv4Address | IPv6Address) -> str:
@@ -47,6 +51,10 @@ class DeviceUpdate(BaseModel):
     ssh_credential_id: int | None = None
     ssh_port: int | None = Field(default=None, ge=1, le=65535)
     ssh_platform: str | None = Field(default=None, max_length=32)
+    api_credential_id: int | None = None
+    api_port: int | None = Field(default=None, ge=1, le=65535)
+    api_platform: str | None = Field(default=None, max_length=32)
+    api_verify_tls: bool | None = None
 
 
 class DeviceOut(DeviceBase):

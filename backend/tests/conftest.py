@@ -43,6 +43,10 @@ async def clean_tables():
             "job_targets",
             "jobs",
             "firmware_images",
+            "storage_luns",
+            "storage_volumes",
+            "storage_svms",
+            "storage_pools",
             "health_sensors",
             "topology_positions",
             "firmware_changes",
@@ -177,3 +181,27 @@ async def ssh_sim():
     }
     for _, _, server in servers:
         server.close()
+
+
+# --- ONTAP simulator -----------------------------------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def ontap_server():
+    from tests import ontapsim
+
+    # Two records per page, so every listing goes through the pagination links.
+    running = ontapsim.start(page_size=2)
+    yield running
+    running.stop()
+
+
+@pytest.fixture
+def ontap_sim(ontap_server, monkeypatch):
+    """The NetApp ONTAP REST simulator over HTTPS (self-signed), reset for each test."""
+    from app.storage.ontap import OntapDriver
+
+    monkeypatch.setattr(OntapDriver, "job_poll_seconds", 0.05)
+    ontap_server.state.reset()
+    yield ontap_server
+    ontap_server.state.reset()

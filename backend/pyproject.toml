@@ -19,13 +19,13 @@ dependencies = [
     "celery[redis]>=5.4",
     "netmiko>=4.4,<5",
     "ntc-templates>=7",
+    "httpx>=0.27",  # storage array REST APIs
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8",
     "pytest-asyncio>=0.24",
-    "httpx>=0.27",
     "aiosqlite>=0.20",
     "ruff>=0.6",
     "snmpsim>=1.1",

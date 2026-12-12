@@ -29,6 +29,10 @@ import type {
   Topology,
   UpgradeJobCreate,
   User,
+  StorageJobCreate,
+  StorageSummary,
+  StorageSystemDetail,
+  StorageVolume,
 } from "../types/api";
 
 const BASE = "/api/v1";
@@ -116,6 +120,7 @@ export const api = {
   deviceHealth: (id: number) => request<DeviceHealth>(`/devices/${id}/health`),
   healthSummary: () => request<HealthSummary>("/devices/health-summary"),
   sshPlatforms: () => request<string[]>("/devices/ssh-platforms"),
+  apiPlatforms: () => request<string[]>("/devices/api-platforms"),
   topology: (params: { site?: string; external?: boolean } = {}) => {
     const qs = new URLSearchParams();
     if (params.site) qs.set("site", params.site);
@@ -168,4 +173,15 @@ export const api = {
   cancelJob: (id: number, comment?: string) =>
     request<JobDetail>(`/jobs/${id}/cancel`, { method: "POST", body: JSON.stringify({ comment: comment || null }) }),
   deviceJobs: (id: number) => request<DeviceJob[]>(`/devices/${id}/jobs`),
+
+  storageSummary: () => request<StorageSummary>("/storage/summary"),
+  storageSystem: (deviceId: number) => request<StorageSystemDetail>(`/storage/systems/${deviceId}`),
+  storageVolumes: (params: { deviceId?: number; search?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.deviceId) qs.set("device_id", String(params.deviceId));
+    if (params.search) qs.set("search", params.search);
+    return request<StorageVolume[]>(`/storage/volumes?${qs}`);
+  },
+  createStorageJob: (body: StorageJobCreate) =>
+    request<JobDetail>("/jobs/storage", { method: "POST", body: JSON.stringify(body) }),
 };

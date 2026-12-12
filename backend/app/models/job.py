@@ -1,4 +1,4 @@
-"""Orchestrated jobs (firmware upgrades for now) with an approval workflow."""
+"""Orchestrated jobs (firmware upgrades, storage provisioning) with an approval workflow."""
 
 import enum
 from datetime import datetime
@@ -11,6 +11,7 @@ from app.db.session import Base
 
 class JobKind(enum.StrEnum):
     FIRMWARE_UPGRADE = "firmware-upgrade"
+    STORAGE = "storage-provision"
 
 
 class JobStatus(enum.StrEnum):
