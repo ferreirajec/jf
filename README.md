@@ -3,12 +3,13 @@
 Plataforma de gestão de infraestrutura de datacenter: descoberta e inventário de equipamentos,
 topologia, orquestração de firmware, provisionamento de storage e compliance.
 
-Estado atual: **fase 8**. Inclui autenticação com JWT e RBAC, inventário de dispositivos,
+Estado atual: **fase 8 + alertas**. Inclui autenticação com JWT e RBAC, inventário de dispositivos,
 descoberta automática por SNMP v2c e v3, por SSH (CLI) e pela API REST dos arrays de storage
 (NetApp ONTAP), inventário físico, conformidade de firmware, estado de saúde, topologia, jobs com
 aprovação a quatro olhos para upgrades de firmware (Cisco e Arista por SSH, **NetApp ONTAP pela
 API, com verificações de prontidão do storage**) e **provisionamento de storage** (criar,
-redimensionar e apagar volumes NFS/iSCSI), tarefas em segundo plano (Celery), migrações Alembic e
+redimensionar e apagar volumes NFS/iSCSI), **alertas com notificações por e-mail e webhook
+(Teams, Slack)**, tarefas em segundo plano (Celery), migrações Alembic e
 logs JSON.
 
 ## Como testar
@@ -331,6 +332,65 @@ upgrade:
 - o MD5 é o MD5 do nome do ficheiro;
 - depois do reload, o equipamento fica 2 s indisponível e volta com a versão nova.
 
+## Alertas e notificações
+
+O worker avalia os alertas a cada minuto (`ALERT_EVALUATION_SECONDS`). Para isso o serviço
+`beat` do docker compose tem de estar a correr.
+
+| Categoria | Quando abre | Severidade | Quando resolve |
+|---|---|---|---|
+| Reachability | a última descoberta não chegou ao equipamento | critical | a descoberta volta a ter sucesso |
+| Health | sensores em warning ou critical; o alerta lista os sensores | warning / critical | a saúde volta a ok |
+| Firmware compliance | a versão não está aprovada na baseline que se aplica | warning | a versão passa a estar aprovada |
+| Storage capacity | agregado acima de `STORAGE_MAX_POOL_USAGE_PERCENT` | warning; critical a partir de `ALERT_POOL_CRITICAL_PERCENT` (97) | a ocupação desce abaixo do limite |
+| Jobs | job à espera de aprovação | info | o job é aprovado ou rejeitado |
+| Jobs | job falhado nas últimas `ALERT_FAILED_JOB_HOURS` (24) | warning | resolvido à mão (**Resolve**) |
+
+Cada alerta tem uma de três situações:
+- **Aberto:** à espera que alguém o veja. Todos os papéis menos `viewer` podem fazer
+  **Acknowledge**.
+- **Reconhecido:** alguém já o viu, mas continua ativo. Se piorar (por exemplo, de warning para
+  critical), volta a ficar aberto e é notificado outra vez.
+- **Resolvido:** a condição desapareceu. Um equipamento apagado também resolve os seus alertas,
+  e o alerta guarda o nome do equipamento.
+
+Onde aparecem:
+- página **Alerts**, com um contador na barra de navegação (vermelho se houver críticos);
+- secção **Active alerts** na página de cada equipamento.
+
+O admin tem ainda o botão **Check now**, que faz a avaliação de imediato.
+
+### Canais de notificação
+
+Configuram-se em **Alerts → Notification channels** (só admin). Cada canal recebe **uma mensagem
+por avaliação** com todos os alertas novos, piorados e, se o canal quiser, resolvidos. Assim, 50
+equipamentos fora da baseline dão uma mensagem e não 50.
+
+Cada canal filtra por severidade mínima e por categorias. O botão **Send test** envia uma mensagem
+de teste, e a lista mostra a última mensagem enviada ou o último erro.
+
+- **E-mail:** usa o servidor SMTP das definições.
+
+  ```
+  SMTP_HOST=smtp.example.com
+  SMTP_PORT=587
+  SMTP_SECURITY=starttls        # starttls | ssl | none
+  SMTP_USERNAME=dcm
+  SMTP_PASSWORD=...
+  SMTP_FROM=dcm@example.com
+  PUBLIC_URL=https://dcm.example.com   # link "Alerts" nas mensagens
+  ```
+
+- **Webhook:**
+  - **Microsoft Teams:** cartão Adaptive Card, para um webhook de um *workflow* do Teams
+    ("Post to a channel when a webhook request is received").
+  - **Slack / Mattermost:** campo `text`.
+  - **Genérico:** JSON com `title`, `text`, `url` e a lista `alerts`, cada um com `event`,
+    `severity`, `category`, `title`, `detail`, `hostname`, etc.
+
+  O URL do webhook costuma levar um token, por isso fica cifrado na base de dados. A API devolve
+  só o host.
+
 ## Migrações (Alembic)
 
 O esquema da base de dados é gerido por migrações em `backend/alembic/versions`. No Docker são
@@ -554,6 +614,11 @@ scripts/    smoke-test.sh
 | POST | `/api/v1/jobs/storage` | admin, operator, engineers, automation |
 | POST | `/api/v1/jobs/{id}/approve`, `/jobs/{id}/reject` | admin, network-engineer, storage-engineer (nunca quem pediu) |
 | POST | `/api/v1/jobs/{id}/cancel` | quem pediu, admin, engineers |
+| GET | `/api/v1/alerts` (filtros: `status`=active\|open\|acknowledged\|resolved\|all, `category`, `severity`, `device_id`), `/alerts/summary` | autenticado |
+| POST | `/api/v1/alerts/{id}/acknowledge`, `/alerts/{id}/resolve` | admin, operator, engineers, automation |
+| POST | `/api/v1/alerts/evaluate` | admin |
+| GET/POST/PATCH/DELETE | `/api/v1/notification-channels[/{id}]`, POST `/notification-channels/{id}/test` | admin |
+| POST | `/api/v1/storage/systems/{id}/readiness` | admin, operator, engineers, automation |
 | GET | `/api/v1/health`, `/health/live`, `/health/ready` | público |
 
 ## Roadmap
@@ -566,5 +631,6 @@ scripts/    smoke-test.sh
 6. ~~Topologia (LLDP/CDP, React Flow)~~
 7. ~~Orquestração de jobs e upgrades de firmware com aprovações~~
 8. ~~Provisionamento de storage (NetApp ONTAP)~~
-9. Compliance, auditoria, Vault, LDAP/OIDC
-10. HTTPS, Helm, Prometheus/Grafana
+9. ~~Alertas e notificações (e-mail, Teams, Slack)~~
+10. Compliance, auditoria, Vault, LDAP/OIDC
+11. HTTPS, Helm, Prometheus/Grafana

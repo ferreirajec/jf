@@ -7,6 +7,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app import models  # noqa: F401
+from app.alerts.evaluation import evaluate_alerts
+from app.alerts.notify import notify
 from app.core.config import get_settings
 from app.discovery.service import run_discovery
 from app.jobs.service import dispatch_due, run_job
@@ -109,3 +111,22 @@ def dispatch_jobs() -> int:
     if queued:
         logger.info("jobs queued", jobs=queued)
     return len(queued)
+
+
+async def _evaluate(db) -> dict:
+    changes = await evaluate_alerts(db)
+    sent = await notify(db, changes)
+    return {
+        "opened": len(changes.opened),
+        "escalated": len(changes.escalated),
+        "resolved": len(changes.resolved),
+        "notifications": sent,
+    }
+
+
+@celery_app.task(name="dcm.evaluate_alerts")
+def evaluate_alerts_task() -> dict:
+    result = _run(_evaluate)
+    if any(result.values()):
+        logger.info("alerts evaluated", **result)
+    return result

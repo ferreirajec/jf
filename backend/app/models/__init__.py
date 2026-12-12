@@ -1,3 +1,13 @@
+from app.models.alert import (
+    ACTIVE_ALERT_STATUSES,
+    Alert,
+    AlertCategory,
+    AlertSeverity,
+    AlertStatus,
+    ChannelKind,
+    NotificationChannel,
+    WebhookFormat,
+)
 from app.models.credential import Credential, CredentialKind
 from app.models.device import Device, DeviceStatus, DeviceType, has_credentials
 from app.models.discovery import DeviceNeighbor, DiscoveryRun, RunStatus
@@ -17,6 +27,14 @@ from app.models.topology import TopologyPosition
 from app.models.user import Role, User
 
 __all__ = [
+    "ACTIVE_ALERT_STATUSES",
+    "Alert",
+    "AlertCategory",
+    "AlertSeverity",
+    "AlertStatus",
+    "ChannelKind",
+    "NotificationChannel",
+    "WebhookFormat",
     "Credential",
     "CredentialKind",
     "Device",

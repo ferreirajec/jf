@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { NavLink, Navigate, Outlet, useLocation } from "react-router-dom";
 import { api } from "../services/api";
 import { useAuth } from "../store/auth";
+import { navBadge } from "../utils/alerts";
 
 export function Layout() {
   const { accessToken, logout } = useAuth();
@@ -13,6 +14,13 @@ export function Layout() {
     refetchInterval: 30_000,
   });
   const awaiting = jobs.data?.awaiting_my_approval ?? 0;
+  const alerts = useQuery({
+    queryKey: ["alerts", "summary"],
+    queryFn: api.alertSummary,
+    enabled: !!accessToken,
+    refetchInterval: 60_000,
+  });
+  const badge = navBadge(alerts.data);
   // The map uses the whole width of the window.
   const wide = useLocation().pathname.startsWith("/topology");
 
@@ -44,6 +52,19 @@ export function Layout() {
                   title={`${awaiting} waiting for your approval`}
                 >
                   {awaiting}
+                </span>
+              )}
+            </NavLink>
+            <NavLink to="/alerts" className={({ isActive }) => (isActive ? "underline" : "")}>
+              Alerts
+              {badge && (
+                <span
+                  className={`ml-1 rounded-full px-1.5 text-xs font-semibold ${
+                    badge.severity === "critical" ? "bg-red-500 text-white" : "bg-amber-400 text-slate-900"
+                  }`}
+                  title={`${badge.count} active ${badge.severity} alert(s)`}
+                >
+                  {badge.count}
                 </span>
               )}
             </NavLink>
