@@ -318,6 +318,54 @@ Na página:
   nós e usar **Save layout** (admin, operator, engineers): a disposição é partilhada por todos.
   **Auto layout** volta a calcular e **Reset saved** esquece a disposição guardada.
 
+### Diagrama do data center
+
+Na mesma página, o separador **Data center diagram** junta todo o inventário num só desenho.
+Também se abre pelo botão **Data center diagram** na página **Devices**, ao lado de
+**Discover all**. O desenho tem quatro faixas, de cima para baixo:
+
+| Faixa | O que mostra |
+|---|---|
+| Network | switches, routers e firewalls, e os vizinhos LLDP/CDP fora do inventário |
+| Compute | hosts dos gestores de virtualização (vCenter, Hyper-V, Morpheus) agrupados por cluster, com VMs, cores e memória; nós SimpliVity (versão OmniStack, estado do OVC), dentro do host quando o gestor também o reporta; servidores do inventário que não são hosts |
+| SAN | switches Fibre Channel agrupados por fabric |
+| Storage | arrays de storage |
+
+As ligações entre faixas vêm do que a DCM já correlaciona:
+
+- **Ethernet** (cinzento): switch a switch (LLDP/CDP) e placa de rede do host à porta do switch
+  (CDP/LLDP do hipervisor ou do switch, ou o MAC), com as VLANs e as funções que a placa leva
+  (management, vMotion, vSAN, VMs…).
+- **iSCSI** (azul): as placas de rede do host que levam tráfego iSCSI (port binding do adaptador
+  iSCSI, ou um VMkernel num port group iSCSI), à porta do switch, com a VLAN no rótulo.
+- **Fibre Channel** (violeta): ISLs, HBA do host à porta do switch SAN (login no fabric) e porta
+  de destino do array ao switch SAN. O array é reconhecido pelo WWPN da sua LIF FC (ONTAP) ou,
+  na falta dela, pelo alias da porta.
+- **Datastore / iSCSI target → array** (verde-azulado, pontilhado): do cluster ao array que serve
+  os seus datastores (export NFS ou LUN) e às LIFs iSCSI a que os adaptadores dos hosts se ligam
+  (endereço do send/static target = endereço da LIF).
+
+Ao clicar num host, o painel mostra cada porta (NIC, HBA FC, adaptador iSCSI): o que leva
+(funções, VLANs, port groups), onde está ligada (switch e porta, switch SAN e porta, ou os targets
+iSCSI e a LIF/SVM do array) e as portas VMkernel (IP, VLAN, MTU, serviços e uplinks). A página
+**Compute** mostra o mesmo nos detalhes do host, e o separador **Connections** tem o tipo
+*iSCSI adapter → array target (LIF)*.
+
+As VLANs vêm do lado do host: port groups standard e distribuídos (vCenter), VMkernel e a VLAN
+nativa que o switch anuncia por CDP/LLDP. A configuração de VLANs das portas do switch ainda não
+é lida, e no Hyper-V e no Morpheus ainda não são recolhidas as VLANs nem o port binding iSCSI.
+
+Uma ligação vista só por uma ponta fica a tracejado; uma ligação em baixo fica a vermelho. As
+caixas tomam a cor do pior estado: equipamento inacessível, saúde em aviso, host desligado ou em
+manutenção, e as verificações da SimpliVity (Arbiter, OVC, capacidade…). Um gestor de
+virtualização não aparece como caixa, mas dá o nome ao grupo dos seus hosts. Um host que é um
+servidor do inventário (mesmo número de série ou nome) é uma só caixa, com ligação à página do
+servidor.
+
+Os filtros são o site, as faixas, os tipos de ligação (Ethernet, iSCSI, FC, Storage), os vizinhos
+fora do inventário e os rótulos das portas. A disposição pode
+ser guardada como a do mapa de rede, mas à parte: **Reset saved** só esquece a deste desenho.
+
 ## Tarefas e upgrades de firmware
 
 A página **Jobs** coordena os upgrades de firmware. Cada upgrade precisa da aprovação de uma segunda
@@ -1015,7 +1063,8 @@ scripts/    smoke-test.sh
 | GET | `/api/v1/devices/health-summary`, `/devices/{id}/health` | autenticado |
 | GET | `/api/v1/devices/ssh-platforms`, `/devices/api-platforms` | autenticado |
 | GET | `/api/v1/topology` | autenticado (filtros: `site`, `external=false`) |
-| PUT/DELETE | `/api/v1/topology/positions` | admin, operator, network-engineer, storage-engineer |
+| GET | `/api/v1/topology/datacenter` | autenticado (filtro: `site`) |
+| PUT/DELETE | `/api/v1/topology/positions` (DELETE: `map=network` ou `map=datacenter`) | admin, operator, network-engineer, storage-engineer |
 | POST/PATCH/DELETE | `/api/v1/devices[/{id}]` | admin, operator, network-engineer, storage-engineer |
 | POST | `/api/v1/devices/{id}/discover`, `/devices/discover-all` | admin, operator, engineers, automation |
 | DELETE | `/api/v1/devices/{id}/ssh-host-key` (esquecer a host key guardada) | admin, operator, network-engineer, storage-engineer |
@@ -1061,4 +1110,5 @@ scripts/    smoke-test.sh
 9b. ~~SAN Fibre Channel (Brocade, Cisco MDS): portas, logins, zoning, redundância de fabric~~
 10. ~~Auditoria e verificação das host keys SSH; credenciais no HashiCorp Vault; gestão de utilizadores locais~~ (LDAP/OIDC fica para mais tarde)
 10b. ~~Inventário de computação: VMware vCenter, Hyper-V, HPE Morpheus VM Essentials; hiperconvergência HPE SimpliVity~~
+10c. ~~Diagrama do data center (rede, computação, SAN e storage num só desenho)~~
 11. HTTPS, Helm, Prometheus/Grafana

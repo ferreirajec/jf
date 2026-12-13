@@ -115,6 +115,12 @@ export function DevicesPage() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
+          <Link
+            to="/topology?view=datacenter"
+            className="rounded border px-3 py-1 text-sm text-slate-700 hover:bg-slate-100"
+          >
+            Data center diagram
+          </Link>
           <button
             onClick={() => discoverAll.mutate()}
             disabled={discoverAll.isPending}

@@ -328,7 +328,7 @@ async def list_connections(
     db: DbSession,
     _: CurrentUser,
     device_id: int | None = None,
-    kind: Literal["network", "san", "storage"] | None = None,
+    kind: Literal["network", "san", "iscsi", "storage"] | None = None,
     host: str | None = None,
 ) -> list[ConnectionOut]:
     rows = await connections.build(db, device_id, kind)

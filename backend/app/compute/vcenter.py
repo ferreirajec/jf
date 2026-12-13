@@ -31,6 +31,7 @@ from app.compute.base import (
     NicPeer,
     VmDisk,
     VmInfo,
+    VmkernelInfo,
     VmNic,
     norm_mac,
     norm_naa,
@@ -58,7 +59,9 @@ HOST_PROPS = [
     "config.network.proxySwitch",
     "config.network.portgroup",
     "config.storageDevice.hostBusAdapter",
+    "config.virtualNicManagerInfo.netConfig",
     "configManager.networkSystem",
+    "configManager.iscsiManager",
     "vm",
 ]
 VM_PROPS = [
@@ -121,6 +124,8 @@ class Datacenter:
     switches: list[Obj] = field(default_factory=list)  # distributed switches
     # host ref -> CDP/LLDP hints (vim.host.PhysicalNic.NetworkHint)
     hints: dict[str, list] = field(default_factory=dict)
+    # host ref -> iSCSI adapter -> [(VMkernel port, physical NIC)] bound to it
+    iscsi_bound: dict[str, dict[str, list[tuple[str, str | None]]]] = field(default_factory=dict)
 
 
 @dataclass
@@ -288,7 +293,25 @@ def fetch(content) -> list[Datacenter]:
                 dc.hints[host.ref] = list(system.QueryNetworkHint() or ())
             except vmodl.MethodFault:
                 pass  # no CDP/LLDP data (not supported or not allowed): the switch side tells
+            dc.iscsi_bound[host.ref] = _iscsi_binding(host)
         out.append(dc)
+    return out
+
+
+def _iscsi_binding(host: Obj) -> dict[str, list[tuple[str, str | None]]]:
+    """The VMkernel ports bound to each iSCSI adapter (port binding), and their uplink."""
+    manager = host.props.get("configManager.iscsiManager")
+    out: dict[str, list[tuple[str, str | None]]] = {}
+    if manager is None:
+        return out
+    for adapter in host.get("config.storageDevice.hostBusAdapter", []):
+        if not isinstance(adapter, vim.host.InternetScsiHba):
+            continue
+        try:
+            ports = manager.QueryBoundVnics(iScsiHbaName=adapter.device) or ()
+        except (vmodl.MethodFault, AttributeError):
+            continue  # not supported (vcsim) or not allowed: the port group names tell
+        out[adapter.device] = [(p.vnicDevice, getattr(p, "pnicDevice", None)) for p in ports]
     return out
 
 
@@ -428,6 +451,8 @@ def _host(h: Obj, dc: Datacenter, cluster: str | None, switches: dict) -> HostIn
     product = h.get("summary.config.product")
     system_info = h.get("hardware.systemInfo")
     serial = getattr(system_info, "serialNumber", None) or _service_tag(hw)
+    bound = dc.iscsi_bound.get(h.ref, {})
+    nics, vmkernels = _host_network(h, dc, dc.hints.get(h.ref, []), switches, bound)
     return HostInfo(
         name=h.get("name"),
         ref=h.ref,
@@ -450,8 +475,9 @@ def _host(h: Obj, dc: Datacenter, cluster: str | None, switches: dict) -> HostIn
         maintenance=bool(h.get("runtime.inMaintenanceMode")),
         management_ip=_management_ip(h.get("config.network.vnic", [])),
         vm_count=len(h.get("vm", [])),
-        nics=_host_nics(h, dc.hints.get(h.ref, []), switches),
-        hbas=[_hba(a) for a in h.get("config.storageDevice.hostBusAdapter", [])],
+        nics=nics,
+        hbas=[_hba(a, bound) for a in h.get("config.storageDevice.hostBusAdapter", [])],
+        vmkernels=vmkernels,
     )
 
 
@@ -480,29 +506,156 @@ def _management_ip(vnics: list) -> str | None:
     return None
 
 
-def _host_nics(h: Obj, hints: list, switches: dict) -> list[HostNic]:
-    uplink_of: dict[str, str] = {}
+# What each VMkernel service is called in the inventory.
+SERVICE = {
+    "management": "management",
+    "vmotion": "vmotion",
+    "vsan": "vsan",
+    "faulttolerancelogging": "ft",
+    "vspherereplication": "replication",
+    "vspherereplicationnfc": "replication",
+    "vsphereprovisioning": "provisioning",
+    "vsanwitness": "vsan-witness",
+    "nvmetcp": "nvme-tcp",
+}
+
+
+def _host_network(
+    h: Obj, dc: Datacenter, hints: list, switches: dict, bound: dict
+) -> tuple[list[HostNic], list[VmkernelInfo]]:
+    """The physical NICs with what they carry (port groups, VLANs, roles), and the
+    VMkernel ports with their services and uplinks."""
+    pnics = h.get("config.network.pnic", [])
+    device_of = {p.key: p.device for p in pnics}
+    uplink_of: dict[str, str] = {}  # pnic device -> virtual switch
+    switch_uplinks: dict[str, list[str]] = {}  # virtual switch -> pnic devices
     for vswitch in h.get("config.network.vswitch", []):
         for key in vswitch.pnic or ():
-            uplink_of[key] = vswitch.name
+            uplink_of[device_of.get(key, key)] = vswitch.name
+            switch_uplinks.setdefault(vswitch.name, []).append(device_of.get(key, key))
     for proxy in h.get("config.network.proxySwitch", []):
         for key in proxy.pnic or ():
-            uplink_of[key] = proxy.dvsName
+            uplink_of[device_of.get(key, key)] = proxy.dvsName
+            switch_uplinks.setdefault(proxy.dvsName, []).append(device_of.get(key, key))
+
+    # Port groups: name -> (switch, VLAN, uplinks it may use)
+    groups: dict[str, tuple[str | None, str | None, list[str]]] = {}
+    for pg in h.get("config.network.portgroup", []):
+        spec = pg.spec
+        order = getattr(
+            getattr(getattr(pg, "computedPolicy", None), "nicTeaming", None), "nicOrder", None
+        )
+        chosen = list(getattr(order, "activeNic", None) or ()) + list(
+            getattr(order, "standbyNic", None) or ()
+        )
+        uplinks = chosen or switch_uplinks.get(spec.vswitchName, [])
+        groups[spec.name] = (spec.vswitchName, _standard_vlan(spec.vlanId) or None, uplinks)
+    networks = {n.ref: n.get("name") for n in dc.networks}
+    dvpg_by_key: dict[str, str] = {}
+    uplink_groups = {ref_of(x) for sw in dc.switches for x in sw.get("config.uplinkPortgroup", [])}
+    for pg in dc.portgroups:
+        name = networks.get(pg.ref)
+        if not name:
+            continue
+        dvpg_by_key[pg.get("key")] = name
+        switch = switches.get(ref_of(pg.get("config.distributedVirtualSwitch")))
+        if switch not in switch_uplinks or pg.ref in uplink_groups or "uplink" in name.lower():
+            continue  # not on this host's switches, or the uplinks themselves
+        members = {
+            ref_of(x) for x in next((n.get("host", []) for n in dc.networks if n.ref == pg.ref), [])
+        }
+        if members and h.ref not in members:
+            continue
+        port_config = pg.get("config.defaultPortConfig")
+        groups[name] = (
+            switch,
+            _dvs_vlan(getattr(port_config, "vlan", None)),
+            switch_uplinks[switch],
+        )
+
+    # VMkernel ports and their services.
+    services: dict[str, set[str]] = {}
+    for nc in h.get("config.virtualNicManagerInfo.netConfig", []):
+        devices = {c.key: c.device for c in getattr(nc, "candidateVnic", None) or ()}
+        for key in getattr(nc, "selectedVnic", None) or ():
+            device = devices.get(key) or key.rsplit("-", 1)[-1]
+            services.setdefault(device, set()).add(
+                SERVICE.get((nc.nicType or "").lower(), (nc.nicType or "").lower())
+            )
+    iscsi_vmk: dict[str, set[str]] = {}  # vmk -> pnics it is bound through
+    for ports in bound.values():
+        for vmk, pnic in ports:
+            iscsi_vmk.setdefault(vmk, set())
+            if pnic:
+                iscsi_vmk[vmk].add(pnic)
+
+    vmkernels: list[VmkernelInfo] = []
+    for vnic in h.get("config.network.vnic", []):
+        dvport = getattr(vnic.spec, "distributedVirtualPort", None)
+        group = vnic.portgroup or dvpg_by_key.get(getattr(dvport, "portgroupKey", None))
+        switch, vlan, uplinks = groups.get(group or "", (None, None, []))
+        mine = set(services.get(vnic.device, set()))
+        if vnic.device in iscsi_vmk or "iscsi" in (group or "").lower():
+            mine.add("iscsi")
+            uplinks = sorted(iscsi_vmk.get(vnic.device) or ()) or uplinks
+        if "nfs" in (group or "").lower():
+            mine.add("nfs")
+        vmkernels.append(
+            VmkernelInfo(
+                name=vnic.device,
+                ip=getattr(getattr(vnic.spec, "ip", None), "ipAddress", None) or None,
+                portgroup=group,
+                vlan=vlan,
+                switch=switch,
+                mtu=getattr(vnic.spec, "mtu", None),
+                services=sorted(mine),
+                uplinks=list(uplinks),
+            )
+        )
+    vmk_on_group: dict[str, list[VmkernelInfo]] = {}
+    for vmk in vmkernels:
+        vmk_on_group.setdefault(vmk.portgroup or "", []).append(vmk)
+
     peers = {hint.device: _peer(hint) for hint in hints}
     nics = []
-    for pnic in h.get("config.network.pnic", []):
+    for pnic in pnics:
         speed = getattr(pnic.linkSpeed, "speedMb", None) if pnic.linkSpeed else None
+        carried, vlans, roles = [], set(), set()
+        for name, (_, vlan, uplinks) in groups.items():
+            vmks = vmk_on_group.get(name, [])
+            # A VMkernel port bound for iSCSI goes out through its own uplink only.
+            through = [v for v in vmks if pnic.device in v.uplinks]
+            if pnic.device not in uplinks and not through:
+                continue
+            if vmks and not through:
+                continue
+            carried.append(name)
+            if vlan:
+                vlans.update(vlan.split(","))
+            if vmks:
+                for v in through:
+                    roles.update(v.services or ["vmkernel"])
+            else:
+                roles.add("vm")
         nics.append(
             HostNic(
                 name=pnic.device,
                 mac=norm_mac(pnic.mac),
                 speed_mbps=speed,
                 link_up=pnic.linkSpeed is not None,
-                switch=uplink_of.get(pnic.key),
+                switch=uplink_of.get(pnic.device),
                 peer=peers.get(pnic.device),
+                portgroups=sorted(carried),
+                vlans=sorted(vlans, key=_vlan_key),
+                roles=sorted(roles),
             )
         )
-    return nics
+    return nics, vmkernels
+
+
+def _vlan_key(vlan: str) -> tuple[int, str]:
+    head = vlan.split("-")[0]
+    return (int(head), vlan) if head.isdigit() else (1 << 16, vlan)
 
 
 def _peer(hint: Any) -> NicPeer | None:
@@ -532,7 +685,7 @@ def _peer(hint: Any) -> NicPeer | None:
     return None
 
 
-def _hba(adapter: Any) -> HostHba:
+def _hba(adapter: Any, bound: dict | None = None) -> HostHba:
     if isinstance(adapter, vim.host.FibreChannelHba):
         kind = "fcoe" if isinstance(adapter, vim.host.FibreChannelOverEthernetHba) else "fc"
         return HostHba(
@@ -544,12 +697,20 @@ def _hba(adapter: Any) -> HostHba:
             status=adapter.status,
         )
     if isinstance(adapter, vim.host.InternetScsiHba):
+        targets = [
+            f"{t.address}:{t.port or 3260}"
+            for t in list(adapter.configuredSendTarget or ())
+            + list(adapter.configuredStaticTarget or ())
+            if t.address
+        ]
         return HostHba(
             name=adapter.device,
             kind="iscsi",
             iqn=adapter.iScsiName,
             model=adapter.model,
             status=adapter.status,
+            targets=list(dict.fromkeys(targets)),
+            bound_nics=[vmk for vmk, _ in (bound or {}).get(adapter.device, [])],
         )
     return HostHba(name=adapter.device, kind="local", model=adapter.model, status=adapter.status)
 

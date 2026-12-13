@@ -60,6 +60,8 @@ class ComputeHost(_ComputeOwned, Base):
     nics: Mapped[list[dict]] = mapped_column(JSON, default=list)
     # [{name, kind (fc|iscsi|...), wwpn, wwnn, iqn, model, status}]
     hbas: Mapped[list[dict]] = mapped_column(JSON, default=list)
+    # [{name, ip, portgroup, vlan, switch, mtu, services, uplinks}]
+    vmkernels: Mapped[list[dict]] = mapped_column(JSON, default=list)
 
 
 class ComputeVm(_ComputeOwned, Base):

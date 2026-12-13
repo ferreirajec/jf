@@ -29,6 +29,8 @@ class SvmInfo:
     uuid: str | None = None
     state: str | None = None
     protocols: list[str] = field(default_factory=list)
+    # Data interfaces (LIFs): [{name, kind: ip|fc, address, wwpn, protocols, node, port}]
+    interfaces: list[dict] = field(default_factory=list)
 
 
 @dataclass

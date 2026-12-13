@@ -12,6 +12,7 @@ from app.compute.base import (
     HostInfo,
     HostNic,
     NicPeer,
+    VmkernelInfo,
     netapp_naa,
     norm_mac,
     norm_naa,
@@ -166,11 +167,41 @@ def _synthetic() -> Datacenter:
                                 ip=vim.host.IpConfig(ipAddress="10.10.0.11")
                             ),
                         ),
+                        vim.host.VirtualNic(
+                            device="vmk2",
+                            portgroup="iSCSI-A",
+                            spec=vim.host.VirtualNic.Specification(
+                                ip=vim.host.IpConfig(ipAddress="10.0.2.101"), mtu=9000
+                            ),
+                        ),
                     ],
                     "config.network.vswitch": [
                         vim.host.VirtualSwitch(
                             name="vSwitch0", pnic=["key-vim.host.PhysicalNic-vmnic0"]
-                        )
+                        ),
+                        vim.host.VirtualSwitch(
+                            name="vSwitch1", pnic=["key-vim.host.PhysicalNic-vmnic3"]
+                        ),
+                    ],
+                    "config.virtualNicManagerInfo.netConfig": [
+                        vim.host.VirtualNicManager.NetConfig(
+                            nicType="management",
+                            candidateVnic=[
+                                vim.host.VirtualNic(
+                                    device="vmk0", key="key-vim.host.VirtualNic-vmk0"
+                                )
+                            ],
+                            selectedVnic=["key-vim.host.VirtualNic-vmk0"],
+                        ),
+                        vim.host.VirtualNicManager.NetConfig(
+                            nicType="vmotion",
+                            candidateVnic=[
+                                vim.host.VirtualNic(
+                                    device="vmk1", key="key-vim.host.VirtualNic-vmk1"
+                                )
+                            ],
+                            selectedVnic=["key-vim.host.VirtualNic-vmk1"],
+                        ),
                     ],
                     "config.network.proxySwitch": [
                         vim.host.HostProxySwitch(
@@ -192,6 +223,28 @@ def _synthetic() -> Datacenter:
                                 name="Backup", vlanId=4095, vswitchName="vSwitch0"
                             )
                         ),
+                        vim.host.PortGroup(
+                            spec=vim.host.PortGroup.Specification(
+                                name="Management Network", vlanId=10, vswitchName="vSwitch0"
+                            )
+                        ),
+                        vim.host.PortGroup(
+                            spec=vim.host.PortGroup.Specification(
+                                name="vMotion", vlanId=20, vswitchName="vSwitch0"
+                            )
+                        ),
+                        vim.host.PortGroup(
+                            spec=vim.host.PortGroup.Specification(
+                                name="iSCSI-A", vlanId=30, vswitchName="vSwitch1"
+                            ),
+                            computedPolicy=vim.host.NetworkPolicy(
+                                nicTeaming=vim.host.NetworkPolicy.NicTeamingPolicy(
+                                    nicOrder=vim.host.NetworkPolicy.NicOrderPolicy(
+                                        activeNic=["vmnic3"]
+                                    )
+                                )
+                            ),
+                        ),
                     ],
                     "config.storageDevice.hostBusAdapter": [
                         vim.host.FibreChannelHba(
@@ -212,6 +265,10 @@ def _synthetic() -> Datacenter:
                             model="iSCSI Software Adapter",
                             status="online",
                             iScsiName="iqn.1998-01.com.vmware:esx01",
+                            configuredSendTarget=[
+                                vim.host.InternetScsiHba.SendTarget(address="10.0.2.11", port=3260),
+                                vim.host.InternetScsiHba.SendTarget(address="10.0.2.12"),
+                            ],
                         ),
                         vim.host.BlockHba(device="vmhba0", model="Smart Array P408i-a"),
                     ],
@@ -219,6 +276,7 @@ def _synthetic() -> Datacenter:
                 },
             )
         ],
+        iscsi_bound={"host-10": {"vmhba64": [("vmk2", "vmnic3")]}},
         hints={
             "host-10": [
                 pnic.NetworkHint(
@@ -426,6 +484,35 @@ def test_parse_vsphere_objects():
     )
     assert hbas["vmhba64"].kind == "iscsi"
     assert hbas["vmhba64"].iqn == "iqn.1998-01.com.vmware:esx01"
+    assert hbas["vmhba64"].targets == ["10.0.2.11:3260", "10.0.2.12:3260"]
+    assert hbas["vmhba64"].bound_nics == ["vmk2"]
+    # what each uplink carries: port groups, VLANs and roles (VMkernel services, VM traffic)
+    assert nics["vmnic0"].portgroups == ["Backup", "Management Network", "VM Network", "vMotion"]
+    assert nics["vmnic0"].vlans == ["10", "20", "trunk"]
+    assert nics["vmnic0"].roles == ["management", "vm", "vmotion"]
+    assert (nics["vmnic3"].portgroups, nics["vmnic3"].vlans, nics["vmnic3"].roles) == (
+        ["iSCSI-A"],
+        ["30"],
+        ["iscsi"],
+    )
+    assert nics["vmnic1"].portgroups == ["VLAN120-SQL"]
+    assert (nics["vmnic1"].vlans, nics["vmnic1"].roles) == (["120"], ["vm"])
+    vmks = {v.name: v for v in host.vmkernels}
+    assert (vmks["vmk0"].services, vmks["vmk0"].vlan, vmks["vmk0"].uplinks) == (
+        ["management"],
+        "10",
+        ["vmnic0"],
+    )
+    assert vmks["vmk2"] == VmkernelInfo(
+        name="vmk2",
+        ip="10.0.2.101",
+        portgroup="iSCSI-A",
+        vlan="30",
+        switch="vSwitch1",
+        mtu=9000,
+        services=["iscsi"],
+        uplinks=["vmnic3"],
+    )
     assert hbas["vmhba0"].kind == "local"
 
     (vm,) = inv.vms

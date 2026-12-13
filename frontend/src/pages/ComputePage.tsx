@@ -36,6 +36,7 @@ import {
 } from "../utils/compute";
 import { formatDate } from "../utils/format";
 import { formatCapacity } from "../utils/storage";
+import { vlanText } from "../utils/datacenter";
 
 const TABS = [
   ["overview", "Overview"],
@@ -204,7 +205,14 @@ function HostDetail({ host, links }: { host: ComputeHost; links: ComputeConnecti
                   <td className="py-1 pr-2 font-mono">{n.name}</td>
                   <td className="pr-2 font-mono text-slate-500">{n.mac}</td>
                   <td className="pr-2">{n.link_up === false ? <span className="text-red-600">down</span> : formatSpeed(n.speed_mbps)}</td>
-                  <td className="pr-2">{n.switch ?? "—"}</td>
+                  <td className="pr-2">
+                    {n.switch ?? "—"}
+                    {(n.roles?.length || n.vlans?.length) ? (
+                      <span className="block text-slate-500" title={n.portgroups?.join(", ")}>
+                        {[n.roles?.join(", "), vlanText(n.vlans, 4)].filter(Boolean).join(" · ")}
+                      </span>
+                    ) : null}
+                  </td>
                   <td className="pr-2">
                     {c?.status === "matched" ? (
                       <>
@@ -225,7 +233,8 @@ function HostDetail({ host, links }: { host: ComputeHost; links: ComputeConnecti
         <table className="w-full text-xs" aria-label={`HBAs of ${host.name}`}>
           <tbody>
             {host.hbas.map((a) => {
-              const c = linkOf(a.name);
+              const c = a.kind === "iscsi" ? undefined : linkOf(a.name);
+              const sessions = links.filter((x) => x.kind === "iscsi" && x.source_port === a.name);
               return (
                 <tr key={a.name} className="border-t">
                   <td className="py-1 pr-2 font-mono">{a.name}</td>
@@ -233,12 +242,27 @@ function HostDetail({ host, links }: { host: ComputeHost; links: ComputeConnecti
                   <td className="pr-2 font-mono text-slate-500">{a.wwpn ?? a.iqn ?? ""}</td>
                   <td className="pr-2">{a.model}</td>
                   <td className="pr-2">
+                    {sessions.map((x) => (
+                      <span key={x.source_detail} className="block">
+                        <span className="font-mono">{x.source_detail}</span>
+                        {x.status === "matched" ? (
+                          <>
+                            {" → "}
+                            <DeviceLink id={x.target_device_id} name={x.target_name} />{" "}
+                            {[x.target_detail, x.target_port].filter(Boolean).join(":")}
+                          </>
+                        ) : (
+                          <span className="text-slate-400"> {x.status}</span>
+                        )}
+                      </span>
+                    ))}
+                    {!!a.bound_nics?.length && <span className="block text-slate-500">bound: {a.bound_nics.join(", ")}</span>}
                     {c?.status === "matched" && (
                       <>
                         <DeviceLink id={c.target_device_id} name={c.target_name} /> {c.target_port}
                       </>
                     )}
-                    {!c && a.status}
+                    {!c && sessions.length === 0 && a.status}
                     {c && c.status !== "matched" && <span className="text-slate-400">{c.status}</span>}
                   </td>
                 </tr>
@@ -246,6 +270,25 @@ function HostDetail({ host, links }: { host: ComputeHost; links: ComputeConnecti
             })}
           </tbody>
         </table>
+        {!!host.vmkernels?.length && (
+          <>
+            <h3 className="mb-1 mt-3 text-xs font-semibold uppercase text-slate-500">VMkernel ports</h3>
+            <table className="w-full text-xs" aria-label={`VMkernel ports of ${host.name}`}>
+              <tbody>
+                {host.vmkernels.map((v) => (
+                  <tr key={v.name} className="border-t">
+                    <td className="py-1 pr-2 font-mono">{v.name}</td>
+                    <td className="pr-2 font-mono text-slate-500">{v.ip ?? "—"}</td>
+                    <td className="pr-2">{v.portgroup}</td>
+                    <td className="pr-2">{v.vlan ? `VLAN ${v.vlan}` : "untagged"}</td>
+                    <td className="pr-2">{v.services.join(", ") || "—"}</td>
+                    <td className="pr-2 font-mono text-slate-500">{v.uplinks.join(", ")}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
         <dl className="mt-3 grid grid-cols-2 gap-1 text-xs">
           <dt className="text-slate-500">BIOS UUID</dt>
           <dd className="font-mono">{host.uuid ?? "—"}</dd>
@@ -609,6 +652,7 @@ function Networks({ deviceId }: { deviceId: string }) {
 const KIND_LABEL: Record<ConnectionKind, string> = {
   network: "Host NIC → switch port",
   san: "FC HBA → SAN switch port",
+  iscsi: "iSCSI adapter → array target (LIF)",
   storage: "Datastore → storage array",
 };
 
@@ -664,7 +708,11 @@ function Connections({ rows }: { rows: ComputeConnection[] }) {
             <td className="pr-3 font-mono text-xs text-slate-500">{c.source_detail}</td>
             <td className="pr-3">{c.target_name || c.target_device_id ? <DeviceLink id={c.target_device_id} name={c.target_name} /> : "—"}</td>
             <td className="pr-3 font-mono text-xs">{c.target_port}</td>
-            <td className="pr-3 text-xs text-slate-500">{c.target_detail}</td>
+            <td className="pr-3 text-xs text-slate-500">
+              {[c.target_detail, vlanText(c.vlans, 6), c.kind === "network" ? c.roles?.join(", ") : ""]
+                .filter(Boolean)
+                .join(" · ")}
+            </td>
             <td className="pr-3 text-xs">
               {viaLabel(c.via)}
               {confirmed(c) && <span className="ml-1 text-emerald-700" title="Seen from both ends">✓✓</span>}

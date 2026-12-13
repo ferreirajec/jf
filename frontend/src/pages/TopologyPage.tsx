@@ -12,10 +12,11 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { HealthBadge } from "../components/HealthBadge";
 import { StatusBadge } from "../components/StatusBadge";
 import { api } from "../services/api";
+import { DatacenterDiagram } from "./DatacenterDiagram";
 import { DeviceNode, nodeColor, type ColorBy, type DeviceFlowNode } from "../topology/DeviceNode";
 import { edgeConfirmed, edgeLabel, layoutGraph, linkLabel } from "../topology/layout";
 import type { Role, TopologyEdge } from "../types/api";
@@ -108,7 +109,7 @@ function TopologyCanvas() {
     },
   });
   const reset = useMutation({
-    mutationFn: api.resetTopologyPositions,
+    mutationFn: () => api.resetTopologyPositions("network"),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["topology"] }),
   });
 
@@ -128,12 +129,9 @@ function TopologyCanvas() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold">Topology</h1>
-          <p className="text-sm text-slate-500">
-            {deviceCount} devices · {externalCount} neighbours not in the inventory · {linkCount} links (LLDP/CDP/FC)
-          </p>
-        </div>
+        <p className="text-sm text-slate-500">
+          {deviceCount} devices · {externalCount} neighbours not in the inventory · {linkCount} links (LLDP/CDP/FC)
+        </p>
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <label className="flex items-center gap-1">
             Site
@@ -192,7 +190,7 @@ function TopologyCanvas() {
       )}
 
       <div className="flex gap-3">
-        <div className="relative h-[calc(100vh-190px)] min-h-[420px] flex-1 overflow-hidden rounded-lg border bg-white shadow">
+        <div className="relative h-[calc(100vh-230px)] min-h-[420px] flex-1 overflow-hidden rounded-lg border bg-white shadow">
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -314,10 +312,33 @@ function EdgeDetails({ edge, labelOf }: { edge: TopologyEdge; labelOf: (id: stri
   );
 }
 
+const VIEWS = [
+  ["network", "Network map (LLDP/CDP)"],
+  ["datacenter", "Data center diagram"],
+] as const;
+
 export function TopologyPage() {
+  const [params, setParams] = useSearchParams();
+  const view = params.get("view") === "datacenter" ? "datacenter" : "network";
   return (
-    <ReactFlowProvider>
-      <TopologyCanvas />
-    </ReactFlowProvider>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b">
+        <h1 className="pb-2 text-xl font-semibold">Topology</h1>
+        <nav className="flex gap-1 text-sm" aria-label="Topology views">
+          {VIEWS.map(([key, label]) => (
+            <button
+              key={key}
+              className={`-mb-px border-b-2 px-3 py-1.5 ${view === key ? "border-sky-600 font-medium text-sky-700" : "border-transparent text-slate-600"}`}
+              aria-current={view === key ? "page" : undefined}
+              onClick={() => setParams(key === "network" ? {} : { view: key })}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+      </div>
+      {/* A provider per view: each keeps its own viewport. */}
+      <ReactFlowProvider key={view}>{view === "datacenter" ? <DatacenterDiagram /> : <TopologyCanvas />}</ReactFlowProvider>
+    </div>
   );
 }
