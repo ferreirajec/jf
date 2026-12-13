@@ -17,13 +17,15 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
+def _device_fk() -> sa.ForeignKey:
+    return sa.ForeignKey("devices.id", ondelete="CASCADE")
+
+
 def upgrade() -> None:
     op.create_table(
         "switch_ports",
         sa.Column("id", sa.Integer(), primary_key=True),
-        sa.Column(
-            "device_id", sa.Integer(), sa.ForeignKey("devices.id", ondelete="CASCADE"), nullable=False
-        ),
+        sa.Column("device_id", sa.Integer(), _device_fk(), nullable=False),
         sa.Column("name", sa.String(128), nullable=False),
         sa.Column("mode", sa.String(16)),
         sa.Column("access_vlan", sa.Integer()),
@@ -35,9 +37,7 @@ def upgrade() -> None:
     op.create_table(
         "mac_entries",
         sa.Column("id", sa.Integer(), primary_key=True),
-        sa.Column(
-            "device_id", sa.Integer(), sa.ForeignKey("devices.id", ondelete="CASCADE"), nullable=False
-        ),
+        sa.Column("device_id", sa.Integer(), _device_fk(), nullable=False),
         sa.Column("mac", sa.String(17), nullable=False),
         sa.Column("port", sa.String(128), nullable=False),
         sa.Column("vlan", sa.Integer()),
