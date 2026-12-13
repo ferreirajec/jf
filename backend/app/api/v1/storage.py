@@ -41,6 +41,8 @@ from app.storage.base import GIB, StorageError
 from app.storage.jobs import StorageRequest, create_storage_job
 from app.storage.readiness import check_readiness
 from app.storage.service import driver_for_device
+from app.vault.client import VaultError
+from app.vault.credentials import resolve
 
 router = APIRouter(tags=["storage"])
 
@@ -296,6 +298,10 @@ async def storage_readiness(db: DbSession, user: CurrentUser, device_id: int) ->
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "The device has no API credential"
         )
+    try:
+        await resolve(credential)
+    except VaultError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Vault: {exc}") from None
     try:
         async with driver_for_device(device, credential, timeout=60) as driver:
             report = await check_readiness(driver, await fabrics_of_wwpns(db))

@@ -46,6 +46,7 @@ from app.storage.base import Hooks, StorageError
 from app.storage.ontap import OntapDriver, _get
 from app.storage.readiness import Report, check_readiness
 from app.storage.service import driver_for_device
+from app.vault.credentials import unusable
 
 logger = structlog.get_logger("dcm.storage")
 
@@ -303,10 +304,11 @@ async def run_ontap_upgrade_target(factory, job_id: int, target_id: int) -> str:
         )
         target.status = TargetStatus.RUNNING
         target.started_at = utcnow()
-        if device is None or credential is None:
+        problem = await unusable(device, credential, "API")
+        if problem:
             target.status = TargetStatus.FAILED
             target.finished_at = utcnow()
-            target.message = "the device was deleted" if device is None else "no API credential"
+            target.message = problem
             await db.commit()
             return target.status
         previous_status = device.status

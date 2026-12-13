@@ -1,12 +1,23 @@
 from datetime import datetime
 from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from app.models.credential import CredentialKind
 
 AuthProtocol = Literal["MD5", "SHA", "SHA224", "SHA256", "SHA384", "SHA512"]
 PrivProtocol = Literal["DES", "3DES", "AES", "AES192", "AES256"]
+
+
+SECRET_NAMES = (
+    "community",
+    "auth_password",
+    "priv_password",
+    "password",
+    "private_key",
+    "passphrase",
+    "enable_secret",
+)
 
 
 class CredentialFields(BaseModel):
@@ -23,6 +34,19 @@ class CredentialFields(BaseModel):
     private_key: str | None = Field(default=None, min_length=1, max_length=16_384)
     passphrase: str | None = Field(default=None, min_length=1, max_length=256)
     enable_secret: str | None = Field(default=None, min_length=1, max_length=256)
+    # Secrets in HashiCorp Vault instead of the database: path in the KV engine, and the
+    # mount when it is not VAULT_KV_MOUNT.
+    vault_path: str | None = Field(default=None, min_length=1, max_length=255)
+    vault_mount: str | None = Field(default=None, min_length=1, max_length=128)
+
+    @field_validator("vault_path", "vault_mount")
+    @classmethod
+    def _vault_path(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if value is None:
+            return None
+        from app.vault.client import check_path
+
+        return check_path(value, "mount" if info.field_name == "vault_mount" else "path")
 
 
 class CredentialCreate(CredentialFields):
@@ -31,6 +55,21 @@ class CredentialCreate(CredentialFields):
 
     @model_validator(mode="after")
     def _check(self) -> Self:
+        if self.vault_path:
+            given = [k for k in SECRET_NAMES if getattr(self, k)]
+            if given:
+                raise ValueError(
+                    f"the secrets come from Vault: do not send {', '.join(sorted(given))}"
+                )
+            if (
+                self.kind == CredentialKind.SNMP_V3
+                and self.priv_protocol
+                and not (self.auth_protocol)
+            ):
+                raise ValueError("SNMP v3 privacy (encryption) requires authentication")
+            return self  # checked against the Vault secret when it is read
+        if self.vault_mount:
+            raise ValueError("vault_mount needs vault_path")
         if self.kind == CredentialKind.SNMP_V2C:
             if not self.community:
                 raise ValueError("community is required for SNMP v2c")
@@ -80,8 +119,18 @@ class CredentialOut(BaseModel):
     auth_protocol: str | None
     priv_protocol: str | None
     context_name: str | None
-    # Names of the secrets stored (never their values), e.g. ["password", "private_key"].
+    # Names of the secrets stored (never their values), e.g. ["password", "private_key"];
+    # empty for a credential in Vault (secret_source "vault").
     secret_fields: list[str] = []
+    secret_source: Literal["database", "vault"] = "database"
+    vault_mount: str | None = None
+    vault_path: str | None = None
     created_at: datetime
     updated_at: datetime
     device_count: int = 0
+
+
+class VaultCheckOut(BaseModel):
+    ok: bool
+    fields: list[str] = []  # names of the secrets found (never the values)
+    error: str | None = None

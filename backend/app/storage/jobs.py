@@ -41,6 +41,7 @@ from app.models.job import ACTIVE_JOB_STATUSES
 from app.storage.base import GIB, Hooks, Operation, StorageError, gib
 from app.storage.drivers import DRIVERS
 from app.storage.service import driver_for_device
+from app.vault.credentials import unusable
 
 logger = structlog.get_logger("dcm.storage")
 
@@ -237,10 +238,11 @@ async def run_storage_target(factory: SessionFactory, job_id: int, target_id: in
         )
         target.status = TargetStatus.RUNNING
         target.started_at = utcnow()
-        if device is None or credential is None:
+        problem = await unusable(device, credential, "API")
+        if problem:
             target.status = TargetStatus.FAILED
             target.finished_at = utcnow()
-            target.message = "the device was deleted" if device is None else "no API credential"
+            target.message = problem
             await db.commit()
             return target.status
         await db.commit()

@@ -28,6 +28,22 @@ class Settings(BaseSettings):
     # stored credentials unreadable.
     encryption_key: str | None = None
 
+    # HashiCorp Vault: credentials can keep their secrets in a KV engine instead of the
+    # database. Unset VAULT_ADDR: Vault is not used.
+    vault_addr: str | None = None  # e.g. https://vault.example.com:8200
+    vault_auth_method: Literal["token", "approle"] = "token"
+    vault_token: str | None = None
+    vault_role_id: str | None = None
+    vault_secret_id: str | None = None
+    vault_approle_mount: str = "approle"
+    vault_namespace: str | None = None  # Vault Enterprise / HCP
+    vault_kv_mount: str = "secret"
+    vault_kv_version: int = Field(default=2, ge=1, le=2)
+    vault_verify_tls: bool = True
+    vault_ca_cert: str | None = None  # path of a CA bundle for Vault's certificate
+    vault_timeout_seconds: float = 10
+    vault_cache_seconds: int = 300  # secrets read from Vault are kept in memory this long
+
     # Discovery
     discovery_interval_minutes: int = 60  # 0 disables periodic rediscovery
     snmp_timeout_seconds: float = 3

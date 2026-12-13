@@ -21,12 +21,13 @@ TABLES = (
 
 
 def driver_for_device(device: Device, credential: Credential, timeout: float = 30):
+    secrets = credential.secrets
     return driver_for(
         device.api_platform,
         device.management_ip,
         device.api_port,
-        credential.username or "",
-        credential.secrets.get("password", ""),
+        secrets.get("username") or credential.username or "",
+        secrets.get("password", ""),
         device.api_verify_tls,
         timeout,
     )

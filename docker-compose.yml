@@ -64,5 +64,18 @@ services:
     ports:
       - "8080:80"
 
+  # Only to try the Vault integration: `docker compose --profile vault up -d`. Dev mode keeps
+  # everything in memory (lost on restart) and is unsealed with a fixed token - never for
+  # production. Then VAULT_ADDR=http://vault:8200 and VAULT_TOKEN=dev-only-token in .env.
+  vault:
+    image: hashicorp/vault:1.18
+    profiles: ["vault"]
+    command: ["server", "-dev", "-dev-listen-address=0.0.0.0:8200"]
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_DEV_ROOT_TOKEN:-dev-only-token}
+    cap_add: [IPC_LOCK]
+    ports:
+      - "127.0.0.1:8200:8200"
+
 volumes:
   postgres-data:

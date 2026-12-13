@@ -479,6 +479,74 @@ curl -s -H "Authorization: Bearer $TOKEN" -o audit.csv \
   "http://localhost:8000/api/v1/audit/export.csv?user=maria"
 ```
 
+## Credenciais no HashiCorp Vault
+
+Em vez de guardar as passwords, communities e chaves na base de dados (cifradas), uma
+credencial pode apontar para um segredo do Vault. O DCM lê-o quando precisa: descoberta,
+upgrades, jobs de storage, verificações de prontidão. Nada desse segredo fica na base de dados.
+Assim, a rotação de passwords é feita no Vault e o DCM usa a nova sem alterar nada.
+
+**Configuração** (`.env`):
+
+| Variável | |
+|---|---|
+| `VAULT_ADDR` | ex. `https://vault.example.com:8200`. Vazio: Vault não é usado |
+| `VAULT_AUTH_METHOD` | `approle` (recomendado) ou `token` |
+| `VAULT_ROLE_ID`, `VAULT_SECRET_ID` | AppRole. O token é renovado sozinho antes de expirar |
+| `VAULT_TOKEN` | com `token` |
+| `VAULT_NAMESPACE` | Vault Enterprise / HCP |
+| `VAULT_KV_MOUNT`, `VAULT_KV_VERSION` | o motor KV (por omissão `secret`, versão 2) |
+| `VAULT_CA_CERT`, `VAULT_VERIFY_TLS` | certificado do Vault |
+| `VAULT_CACHE_SECONDS` | os segredos ficam em memória este tempo (300 s) para não ler o Vault por cada equipamento |
+
+**No Vault** — uma política só de leitura, só para o caminho do DCM:
+
+```bash
+vault auth enable approle
+vault policy write dcm - <<'HCL'
+path "secret/data/dcm/*" { capabilities = ["read"] }
+HCL
+vault write auth/approle/role/dcm token_policies=dcm token_ttl=1h
+vault read -field=role_id auth/approle/role/dcm/role-id           # VAULT_ROLE_ID
+vault write -f -field=secret_id auth/approle/role/dcm/secret-id   # VAULT_SECRET_ID
+
+# Um segredo por credencial, com as chaves do tipo:
+vault kv put -mount=secret dcm/network/ios username=netops password='...' enable_secret='...'
+vault kv put -mount=secret dcm/storage/ontap username=admin password='...'
+vault kv put -mount=secret dcm/snmp/core community='...'
+```
+
+| Tipo | Chaves lidas |
+|---|---|
+| SNMP v2c | `community` |
+| SNMP v3 | `username`, `auth_password`, `priv_password` |
+| SSH | `username`, `password` e/ou `private_key`, `passphrase`, `enable_secret` |
+| API (storage) | `username`, `password` |
+
+Se o segredo tiver `username`, este prevalece sobre o da credencial.
+
+**No DCM**, em *Credentials → Add credential*:
+
+1. Escolha *Secrets: in HashiCorp Vault*.
+2. Indique o caminho (ex. `dcm/network/ios`) e, se não for o de omissão, o mount.
+3. Ao gravar, o DCM lê o segredo e recusa-o se faltar alguma chave obrigatória.
+
+O botão **Check** volta a lê-lo, sem cache, e mostra as chaves encontradas, nunca os valores.
+O estado da ligação aparece no topo da página. Na API: `GET /api/v1/vault/status`.
+
+Se o Vault estiver em baixo, a descoberta falha com `SSH: Vault: …` e os jobs falham com
+`Vault: …`. As credenciais guardadas no DCM continuam a funcionar.
+
+Para experimentar sem um Vault, há um Vault em modo dev (em memória, não usar em produção):
+
+```bash
+docker compose --profile vault up -d vault
+# no .env: VAULT_ADDR=http://vault:8200  VAULT_AUTH_METHOD=token  VAULT_TOKEN=dev-only-token
+docker compose exec -e VAULT_TOKEN=dev-only-token -e VAULT_ADDR=http://127.0.0.1:8200 vault \
+  vault kv put -mount=secret dcm/network/ios username=netops password=...
+docker compose up -d backend worker beat
+```
+
 ## Host keys SSH
 
 Antes de enviar qualquer credencial, o DCM lê a host key do equipamento, sem autenticação, e
@@ -712,6 +780,8 @@ scripts/    smoke-test.sh
 | DELETE | `/api/v1/devices/{id}/ssh-host-key` (esquecer a host key guardada) | admin, operator, network-engineer, storage-engineer |
 | GET | `/api/v1/devices/{id}/neighbors`, `/devices/{id}/discovery-runs` | autenticado |
 | GET | `/api/v1/credentials` | autenticado (sem segredos) |
+| POST | `/api/v1/credentials/{id}/vault-check` (ler o segredo do Vault agora) | admin, operator, network-engineer, storage-engineer |
+| GET | `/api/v1/vault/status` | autenticado |
 | POST/PATCH/DELETE | `/api/v1/credentials[/{id}]` | admin, operator, network-engineer, storage-engineer |
 | GET | `/api/v1/plugins` | autenticado |
 | GET | `/api/v1/devices/{id}/inventory`, `/devices/{id}/firmware` | autenticado |
@@ -747,5 +817,5 @@ scripts/    smoke-test.sh
 8. ~~Provisionamento de storage (NetApp ONTAP)~~
 9. ~~Alertas e notificações (e-mail, Teams, Slack)~~
 9b. ~~SAN Fibre Channel (Brocade, Cisco MDS): portas, logins, zoning, redundância de fabric~~
-10. ~~Auditoria e verificação das host keys SSH~~; Vault; LDAP/OIDC
+10. ~~Auditoria e verificação das host keys SSH; credenciais no HashiCorp Vault~~; LDAP/OIDC
 11. HTTPS, Helm, Prometheus/Grafana
