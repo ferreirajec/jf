@@ -20,9 +20,10 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import parse_qs
 
 import uvicorn
-from fastapi import FastAPI, Form, Query, Request
+from fastapi import FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 
 from tests.ontapsim import self_signed
@@ -313,12 +314,15 @@ def build_app(state: State) -> FastAPI:
 
     @app.post("/oauth/token")
     async def token(
+        request: Request,
         client_id: str = Query(),
         grant_type: str = Query(),
         username: str = Query(),
         scope: str = Query("write"),
-        password: str = Form(),
     ):
+        # The password comes in a form body (parsed here: no python-multipart needed).
+        form = parse_qs((await request.body()).decode())
+        password = (form.get("password") or [""])[0]
         if client_id != "morph-api" or grant_type != "password":
             return JSONResponse({"error": "invalid_client"}, status_code=401)
         if (username, password) != (USERNAME, PASSWORD):
