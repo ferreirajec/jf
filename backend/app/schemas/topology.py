@@ -59,6 +59,8 @@ class DcLinkOut(BaseModel):
     status: str  # ok | down | one-end
     vlans: list[str] = []
     roles: list[str] = []
+    switch_vlans: str | None = None
+    issues: list[str] = []
 
 
 class DcEdgeOut(BaseModel):

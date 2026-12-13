@@ -64,7 +64,7 @@ describe("compute helpers", () => {
 
   it("counts and filters connections", () => {
     const rows = [conn(), conn({ status: "down" }), conn({ status: "unmatched" }), conn({ status: "ambiguous" })];
-    expect(countConnections(rows)).toEqual({ total: 4, matched: 1, problems: 2 });
+    expect(countConnections(rows)).toEqual({ total: 4, matched: 1, problems: 2, vlanIssues: 0 });
     expect(connectionMatches(conn(), "LEAF-01")).toBe(true);
     expect(connectionMatches(conn(), "aa:bb:00")).toBe(true);
     expect(connectionMatches(conn(), "spine")).toBe(false);

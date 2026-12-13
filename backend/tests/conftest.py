@@ -68,6 +68,8 @@ async def clean_tables():
             "firmware_changes",
             "inventory_items",
             "firmware_baselines",
+            "switch_ports",
+            "mac_entries",
             "device_neighbors",
             "discovery_runs",
             "devices",

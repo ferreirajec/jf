@@ -55,6 +55,10 @@ class DcLink:
     status: str = "ok"  # ok | down | one-end
     vlans: list[str] = field(default_factory=list)  # carried by the host NIC
     roles: list[str] = field(default_factory=list)  # management, vmotion, iscsi, vm...
+    # The switch port's VLAN configuration ("trunk 10,20 native 10", "access 30") and
+    # what disagrees with the VLANs the host uses on it.
+    switch_vlans: str | None = None
+    issues: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -155,6 +159,8 @@ def _ports(h: ComputeHost) -> list[dict]:
                 "portgroups": list(nic.get("portgroups") or ()),
                 "switch": None,
                 "switch_port": None,
+                "switch_vlans": None,
+                "issues": [],
                 "status": "down" if nic.get("link_up") is False else "ok",
             }
         )
@@ -199,8 +205,26 @@ def _annotate_port(node: DcNode, c: connections.Connection) -> None:
         port["switch"] = ", ".join(dict.fromkeys(switches)) or None
         ports = [x for x in (port["switch_port"], c.target_port) if x]
         port["switch_port"] = ", ".join(dict.fromkeys(ports)) or None
+    if c.switch_port and "switch_vlans" in port:
+        port["switch_vlans"] = switch_vlans(c.switch_port)
+    if c.issues and "issues" in port:
+        port["issues"] += c.issues
     if c.status == "down":
         port["status"] = "down"
+
+
+def switch_vlans(p: dict | None) -> str | None:
+    """``{"mode": "trunk", "allowed_vlans": "10,20", "native_vlan": 10}`` ->
+    ``trunk 10,20 (native 10)``."""
+    if not p or not p.get("mode"):
+        return None
+    if p["mode"] == "trunk":
+        allowed = p.get("allowed_vlans")
+        text = "trunk " + ("all" if allowed == "1-4094" else allowed or "none")
+        return f"{text} (native {p['native_vlan']})" if p.get("native_vlan") else text
+    if p["mode"] == "access":
+        return f"access {p['access_vlan']}" if p.get("access_vlan") else "access"
+    return p["mode"]
 
 
 def _take_same_cable(
@@ -491,10 +515,21 @@ async def build_datacenter(db: AsyncSession, site: str | None = None) -> Datacen
                 DcLink(
                     c.source_port if host_first else c.target_port,
                     c.target_port if host_first else c.source_port,
-                    " · ".join(x for x in (c.source_detail, seen_by_switch) if x) or None,
+                    " · ".join(
+                        x
+                        for x in (
+                            c.source_detail,
+                            seen_by_switch,
+                            "found in the switch's MAC table" if c.via == ["mac-table"] else None,
+                        )
+                        if x
+                    )
+                    or None,
                     status,
                     vlans=list(c.vlans),
                     roles=list(c.roles),
+                    switch_vlans=switch_vlans(c.switch_port),
+                    issues=list(c.issues),
                 )
             )
         elif c.kind == "iscsi":

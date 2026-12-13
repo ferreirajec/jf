@@ -21,11 +21,14 @@ from app.plugins.base import (
 from app.plugins.registry import register_plugin
 from app.plugins.san import is_mds, mds_identity, parse_brocade, parse_mds
 from app.plugins.snmp_generic import TRANSCEIVER
+from app.plugins.switchport import parse_mac_table, parse_switchports
 
 SHOW_VERSION = "show version"
 SHOW_INVENTORY = "show inventory"
 SHOW_LLDP = "show lldp neighbors detail"
 SHOW_CDP = "show cdp neighbors detail"
+SHOW_SWITCHPORT = "show interfaces switchport"
+SHOW_MAC = "show mac address-table"
 
 _CAPS = (
     PluginCapability.DISCOVER_DEVICES,
@@ -91,6 +94,8 @@ def classify(name: str | None, descr: str | None, pid: str | None) -> str:
 class CliPlugin(SshDiscoveryPlugin):
     commands = (SHOW_VERSION, SHOW_INVENTORY, SHOW_LLDP)
     vendor: ClassVar[str] = ""
+    # How this CLI spells it: "show interface switchport" on NX-OS.
+    switchport_command: ClassVar[str] = SHOW_SWITCHPORT
 
     @property
     def template_platform(self) -> str:
@@ -115,7 +120,16 @@ class CliPlugin(SshDiscoveryPlugin):
             else []
         )
         result.neighbors = merge_neighbors(lldp, cdp)
+        self.parse_layer2(outputs, result)
         return result
+
+    def parse_layer2(self, outputs: dict[str, str], result: DiscoveryResult) -> None:
+        """Switchport configuration and MAC table; left as None (not read) when the
+        switch did not answer them, so an older release keeps what was stored."""
+        if outputs.get(self.switchport_command):
+            result.switchports = parse_switchports(outputs[self.switchport_command])
+        if outputs.get(SHOW_MAC):
+            result.mac_table = parse_mac_table(self.template_platform, outputs[SHOW_MAC])
 
     def cdp_neighbor(self, row: dict) -> NeighborInfo:
         name = _clean(row.get("neighbor_name"))
@@ -180,7 +194,7 @@ class CiscoIosSsh(CliPlugin):
     metadata: ClassVar = _meta("ssh_cisco_ios", "Cisco", "IOS and IOS-XE over SSH")
     platforms = ("cisco_ios", "cisco_xe")
     vendor = "Cisco"
-    commands = (*CliPlugin.commands, SHOW_CDP)
+    commands = (*CliPlugin.commands, SHOW_CDP, SHOW_SWITCHPORT, SHOW_MAC)
 
     def parse_version(self, row: dict) -> DiscoveryResult:
         return DiscoveryResult(
@@ -209,6 +223,9 @@ class CiscoNxosSsh(CliPlugin):
     connect_as: ClassVar = {"cisco_mds": "cisco_nxos"}
     vendor = "Cisco"
     commands = (*CliPlugin.commands, SHOW_CDP)
+    switchport_command = "show interface switchport"
+    # Nexus only: an MDS has no Ethernet switching to read.
+    lan_commands = ("show interface switchport", SHOW_MAC)
     mds_commands = (
         "show interface brief",
         "show interface",
@@ -220,7 +237,7 @@ class CiscoNxosSsh(CliPlugin):
     )
 
     def more_commands(self, outputs: dict[str, str]) -> tuple[str, ...]:
-        return self.mds_commands if is_mds(outputs.get(SHOW_VERSION)) else ()
+        return self.mds_commands if is_mds(outputs.get(SHOW_VERSION)) else self.lan_commands
 
     def parse(self, outputs: dict[str, str]) -> DiscoveryResult:
         if not is_mds(outputs.get(SHOW_VERSION)):
@@ -321,7 +338,7 @@ class AristaEosSsh(CliPlugin):
     metadata: ClassVar = _meta("ssh_arista_eos", "Arista", "EOS over SSH")
     platforms = ("arista_eos",)
     vendor = "Arista"
-    commands = (*CliPlugin.commands, "show hostname")
+    commands = (*CliPlugin.commands, "show hostname", SHOW_SWITCHPORT, SHOW_MAC)
 
     def parse(self, outputs: dict[str, str]) -> DiscoveryResult:
         result = super().parse(outputs)

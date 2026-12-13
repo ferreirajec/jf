@@ -28,7 +28,9 @@ from app.models import (
     FirmwareChange,
     HealthSensor,
     InventoryItem,
+    MacEntry,
     RunStatus,
+    SwitchPort,
 )
 from app.models.device import CREDENTIAL_COLUMNS
 from app.plugins import select_snmp_plugin
@@ -285,6 +287,14 @@ async def _store(
                 ),
             )
         )
+    if result.switchports is not None:
+        await db.execute(delete(SwitchPort).where(SwitchPort.device_id == device.id))
+        db.add_all(
+            SwitchPort(device_id=device.id, **dataclasses.asdict(p)) for p in result.switchports
+        )
+    if result.mac_table is not None:
+        await db.execute(delete(MacEntry).where(MacEntry.device_id == device.id))
+        db.add_all(MacEntry(device_id=device.id, **dataclasses.asdict(m)) for m in result.mac_table)
     if result.health is not None:
         await _store_health(db, device, result, log)
     if result.storage is not None:

@@ -19,6 +19,29 @@ class DiscoveryRunOut(BaseModel):
     finished_at: datetime | None
 
 
+class SwitchPortOut(BaseModel):
+    name: str
+    mode: str | None
+    access_vlan: int | None
+    native_vlan: int | None
+    allowed_vlans: str | None
+    voice_vlan: int | None
+    mac_count: int = 0
+    neighbor: str | None = None  # LLDP/CDP: "esx01 vmnic0"
+    hosts: list[str] = []  # hypervisor host NICs plugged in here: "esx01 vmnic0"
+    host_vlans: list[str] = []  # the VLANs those NICs use
+    issues: list[str] = []
+
+
+class MacEntryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    mac: str
+    port: str
+    vlan: int | None
+    static: bool
+
+
 class NeighborOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

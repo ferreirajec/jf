@@ -21,12 +21,15 @@ from app.models import (
     Device,
     DeviceNeighbor,
     DeviceType,
+    MacEntry,
     SanLogin,
     StorageLun,
     StorageSvm,
     StorageVolume,
+    SwitchPort,
 )
 from app.netnames import normalize_port, short_name
+from app.vlans import port_issues
 
 
 @dataclass
@@ -46,6 +49,10 @@ class Connection:
     status: str = "matched"  # matched | unmatched | ambiguous | down
     vlans: list[str] = field(default_factory=list)  # what the host NIC carries
     roles: list[str] = field(default_factory=list)  # management, vmotion, iscsi, vm...
+    # The switch port's layer-2 configuration (mode, access / native / allowed VLANs), when
+    # the switch was discovered over SSH, and what disagrees with the VLANs the host uses.
+    switch_port: dict | None = None
+    issues: list[str] = field(default_factory=list)
 
 
 class _Devices:
@@ -108,6 +115,9 @@ async def _network(db: AsyncSession, hosts: list[ComputeHost], devices: _Devices
             if mac:
                 by_mac.setdefault(mac, n)
 
+    ports = {(p.device_id, normalize_port(p.name)): p for p in await db.scalars(select(SwitchPort))}
+    macs = _MacTable(list(await db.scalars(select(MacEntry))), rows, devices)
+
     out = []
     for host in hosts:
         names = {short_name(host.name)}
@@ -148,10 +158,71 @@ async def _network(db: AsyncSession, hosts: list[ComputeHost], devices: _Devices
                     conn.target_device_id = seen.device_id
                     conn.target_name = switch.hostname if switch else conn.target_name
                     conn.via.append(f"switch-{seen.protocol}")
+            if not conn.via and nic.get("link_up") is not False:
+                found = macs.find(nic.get("mac"))
+                if found is not None:
+                    conn.target_device_id = found.device_id
+                    switch = devices.by_id.get(found.device_id)
+                    conn.target_name = switch.hostname if switch else None
+                    conn.target_port = found.port
+                    conn.via.append("mac-table")
             if not conn.via:
                 conn.status = "down" if nic.get("link_up") is False else "unmatched"
+            _check_port(conn, ports)
             out.append(conn)
     return out
+
+
+def _check_port(conn: Connection, ports: dict) -> None:
+    """The switch port's VLAN configuration against the VLANs the host NIC uses."""
+    if conn.target_device_id is None or not conn.target_port:
+        return
+    port = ports.get((conn.target_device_id, normalize_port(conn.target_port)))
+    if port is None:
+        return
+    conn.switch_port = {
+        "name": port.name,
+        "mode": port.mode,
+        "access_vlan": port.access_vlan,
+        "native_vlan": port.native_vlan,
+        "allowed_vlans": port.allowed_vlans,
+    }
+    conn.issues = port_issues(
+        conn.vlans, port.mode, port.access_vlan, port.native_vlan, port.allowed_vlans
+    )
+
+
+class _MacTable:
+    """Where the switches learned a MAC: the fallback for NICs that neither the host nor
+    the switch reports over CDP/LLDP. A MAC is learned on every switch on the way, so
+    ports facing another switch (an LLDP/CDP neighbour that is a known device) are left
+    out, and of the rest the port with the fewest MACs is the edge port the NIC is on."""
+
+    def __init__(self, entries: list[MacEntry], neighbors: list[DeviceNeighbor], devices):
+        uplinks = {
+            (n.device_id, normalize_port(n.local_port))
+            for n in neighbors
+            if n.remote_device_id is not None
+            and getattr(devices.by_id.get(n.remote_device_id), "device_type", None)
+            in (DeviceType.SWITCH, DeviceType.ROUTER, DeviceType.FIREWALL)
+        }
+        self.count: dict[tuple[int, str | None], int] = {}
+        self.by_mac: dict[str, list[MacEntry]] = {}
+        for e in entries:
+            key = (e.device_id, normalize_port(e.port))
+            if key in uplinks or (key[1] or "").startswith("vlan"):
+                continue
+            self.count[key] = self.count.get(key, 0) + 1
+            self.by_mac.setdefault(e.mac, []).append(e)
+
+    def find(self, mac: str | None) -> MacEntry | None:
+        found = self.by_mac.get(norm_mac(mac) or "")
+        if not found:
+            return None
+        return min(
+            found,
+            key=lambda e: (self.count[(e.device_id, normalize_port(e.port))], e.device_id),
+        )
 
 
 # --- FC HBA <-> SAN switch port ---------------------------------------------------------

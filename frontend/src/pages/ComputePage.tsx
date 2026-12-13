@@ -37,6 +37,7 @@ import {
 import { formatDate } from "../utils/format";
 import { formatCapacity } from "../utils/storage";
 import { vlanText } from "../utils/datacenter";
+import { portVlans } from "../utils/switchports";
 
 const TABS = [
   ["overview", "Overview"],
@@ -697,6 +698,9 @@ function Connections({ rows }: { rows: ComputeConnection[] }) {
         <span className="ml-auto text-slate-500">
           {counts.matched} of {counts.total} matched
           {counts.problems > 0 && <span className="ml-2 text-amber-700">{counts.problems} down or ambiguous</span>}
+          {counts.vlanIssues > 0 && (
+            <span className="ml-2 text-fuchsia-700">{counts.vlanIssues} VLAN mismatch{counts.vlanIssues > 1 ? "es" : ""}</span>
+          )}
         </span>
       </div>
       <Table label="Connections" head={["", "From", "Port", "MAC / WWPN / export", "To", "Port / volume", "", "Found by", "Status"]}>
@@ -712,6 +716,12 @@ function Connections({ rows }: { rows: ComputeConnection[] }) {
               {[c.target_detail, vlanText(c.vlans, 6), c.kind === "network" ? c.roles?.join(", ") : ""]
                 .filter(Boolean)
                 .join(" · ")}
+              {c.switch_port && <span className="block">switch port: {portVlans(c.switch_port)}</span>}
+              {(c.issues ?? []).map((i) => (
+                <span key={i} className="block text-fuchsia-800">
+                  ⚠ {i}
+                </span>
+              ))}
             </td>
             <td className="pr-3 text-xs">
               {viaLabel(c.via)}
