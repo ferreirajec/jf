@@ -1,0 +1,6 @@
+Switch ID   Worldwide Name           Enet IP Addr    FC IP Addr      Name
+-------------------------------------------------------------------------
+  2: fffc02 10:00:00:05:1e:0d:0e:0f 192.168.1.12    0.0.0.0        >"oldsan02"
+  3: fffc03 10:00:00:05:1e:0a:0b:0c 192.168.1.11    0.0.0.0         "oldsan01"
+
+The Fabric has 2 switches

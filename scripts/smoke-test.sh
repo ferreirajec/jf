@@ -138,6 +138,50 @@ print(json.dumps(body))' |
   echo "  OK"
 fi
 
+# Optional: Fibre Channel switches over SSH, one per fabric. Set SAN_PORTS ("2203 2204":
+# tests/sshsim.py serves a Brocade on 2203 and a Cisco MDS on 2204) with SSH_HOST,
+# SSH_USER and SSH_PASSWORD. The platform is detected.
+if [ -n "${SAN_PORTS:-}" ] && [ -n "${SSH_HOST:-}" ]; then
+  echo "SAN discovery of $SSH_HOST ports $SAN_PORTS:"
+  CRED=$(python3 -c '
+import json, os
+print(json.dumps({"name": "ssh-san-smoke", "kind": "ssh",
+                  "username": os.environ["SSH_USER"], "password": os.environ["SSH_PASSWORD"]}))' |
+    curl -fsS -X POST "$API/credentials" -H "Authorization: Bearer $TOKEN" \
+      -H 'Content-Type: application/json' -d @- |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  SAN_DEVS=""
+  for PORT in $SAN_PORTS; do
+    DEV=$(curl -fsS -X POST "$API/devices" -H "Authorization: Bearer $TOKEN" \
+      -H 'Content-Type: application/json' \
+      -d "{\"hostname\":\"san-$PORT\",\"management_ip\":\"$SSH_HOST\",\"ssh_port\":$PORT,\"vendor\":\"?\",\"device_type\":\"other\",\"ssh_credential_id\":$CRED}" |
+      python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+    SAN_DEVS="$SAN_DEVS $DEV"
+    curl -fsS -X POST "$API/devices/$DEV/discover" -H "Authorization: Bearer $TOKEN" >/dev/null
+  done
+  for DEV in $SAN_DEVS; do
+    STATUS=pending
+    for _ in $(seq 1 60); do
+      STATUS=$(curl -fsS "$API/devices/$DEV/discovery-runs" -H "Authorization: Bearer $TOKEN" |
+        python3 -c 'import json,sys; r=json.load(sys.stdin)[0]; print(r["status"]); r["error"] and print(r["error"], file=sys.stderr)')
+      [ "$STATUS" = success ] || [ "$STATUS" = failed ] && break
+      sleep 2
+    done
+    [ "$STATUS" = success ]
+    curl -fsS "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN" |
+      python3 -c 'import json,sys; d=json.load(sys.stdin); print("  ", d["hostname"], d["discovery_plugin"], d["model"], d["firmware_version"]); assert d["device_type"] == "san-switch"'
+  done
+  curl -fsS "$API/san/fabrics" -H "Authorization: Bearer $TOKEN" |
+    python3 -c 'import json,sys; f=json.load(sys.stdin); [print("   fabric", x["name"], x["initiators"], "initiators,", x["targets"], "targets") for x in f]; assert len(f) >= 2'
+  curl -fsS "$API/san/redundancy" -H "Authorization: Bearer $TOKEN" |
+    python3 -c 'import json,sys; r=json.load(sys.stdin); print("   redundancy:", ", ".join(g["name"] + " " + g["status"] for g in r["groups"])); assert r["groups"]'
+  for DEV in $SAN_DEVS; do
+    curl -fsS -X DELETE "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN"
+  done
+  curl -fsS -X DELETE "$API/credentials/$CRED" -H "Authorization: Bearer $TOKEN"
+  echo "  OK"
+fi
+
 # Optional: storage array over its REST API (NetApp ONTAP or tests/ontapsim.py).
 # Set ONTAP_HOST, ONTAP_USER and ONTAP_PASSWORD (and ONTAP_PORT, ONTAP_VERIFY_TLS=false for a
 # self-signed certificate). Discovers the array and runs a provisioning dry run and an ONTAP

@@ -1,0 +1,1 @@
+  1:  6->  6 10:00:c4:f5:7c:aa:bb:02  11 fabA-sw02       sp: 32.000G bw: 32.000G TRUNK QOS CR_RECOV FEC

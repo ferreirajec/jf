@@ -3,7 +3,8 @@
 
     python -m tests.sshsim --host 127.0.0.1 --base-port 2200
 
-serves cisco_ios on 2200, cisco_nxos on 2201 and arista_eos on 2202. Login with
+serves cisco_ios on 2200, cisco_nxos on 2201, arista_eos on 2202 and two Fibre Channel
+switches, one per fabric: a Brocade FOS switch on 2203 and a Cisco MDS on 2204. Login with
 ``SSH_USER``/``SSH_PASSWORD`` (or a key passed to ``start``); the Cisco IOS device
 also asks for the enable secret.
 
@@ -87,6 +88,15 @@ FLASH = {
         2_311_458_816,
         (("EOS-4.31.2F.swi", 1_046_478_848),),
         "flash:EOS-4.31.2F.swi",
+    ),
+    # The FC switches are only discovered, not updated: a nominal flash.
+    "brocade_fos": Flash("", 0, 0, (), ""),
+    "cisco_mds": Flash(
+        "bootflash:",
+        4_001_760_000,
+        3_000_000_000,
+        (("m9100-s5ek9-mz.8.4.2c.bin", 238_000_000),),
+        "bootflash:m9100-s5ek9-mz.8.4.2c.bin",
     ),
 }
 
@@ -219,6 +229,8 @@ DEVICES = (
     ("cisco_ios", "lab-sw-02", ENABLE_SECRET),
     ("cisco_nxos", "lab-nx-01", None),
     ("arista_eos", "lab-leaf-02", None),
+    ("brocade_fos", "fabA-sw01", None),
+    ("cisco_mds", "fabB-mds01", None),
 )
 
 # Replies some session-preparation commands wait for.
@@ -254,6 +266,8 @@ async def _cli(process: asyncssh.SSHServerProcess, device: SimDevice) -> None:
     stdout = process.stdout
 
     def prompt() -> str:
+        if device.platform == "brocade_fos":
+            return f"{device.hostname}:FID128:admin> "
         if config:
             return f"{device.hostname}(config)#"
         return f"{device.hostname}{'#' if enabled else '>'}"
@@ -340,6 +354,8 @@ async def _cli(process: asyncssh.SSHServerProcess, device: SimDevice) -> None:
                     output = replies[base]
                 elif base.startswith("terminal "):
                     output = ""
+                elif device.platform == "brocade_fos":
+                    output = f"rbash: {base.split()[0]}: command not found"
                 else:
                     output = INVALID
                 reply = _filtered(output, pipe) if pipe else output

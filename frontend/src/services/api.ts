@@ -1,5 +1,11 @@
 import { useAuth } from "../store/auth";
 import type {
+  SanFabric,
+  SanLogin,
+  SanRedundancy,
+  SanSwitch,
+  SanSwitchDetail,
+  SanZone,
   Alert,
   AlertEvaluation,
   AlertList,
@@ -211,6 +217,17 @@ export const api = {
     request<{ ok: boolean; error: string | null }>(`/notification-channels/${id}/test`, { method: "POST" }),
   storageReadiness: (deviceId: number) =>
     request<ReadinessReport>(`/storage/systems/${deviceId}/readiness`, { method: "POST" }),
+  sanFabrics: () => request<SanFabric[]>("/san/fabrics"),
+  sanSwitches: () => request<SanSwitch[]>("/san/switches"),
+  sanSwitch: (deviceId: number) => request<SanSwitchDetail>(`/san/switches/${deviceId}`),
+  sanLogins: (params: { q?: string; kind?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set("q", params.q);
+    if (params.kind) qs.set("kind", params.kind);
+    return request<SanLogin[]>(`/san/logins?${qs}`);
+  },
+  sanZones: (q?: string) => request<SanZone[]>(`/san/zones${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+  sanRedundancy: () => request<SanRedundancy>("/san/redundancy"),
   createStorageJob: (body: StorageJobCreate) =>
     request<JobDetail>("/jobs/storage", { method: "POST", body: JSON.stringify(body) }),
 };

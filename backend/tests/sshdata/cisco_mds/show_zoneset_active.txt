@@ -1,0 +1,10 @@
+zoneset name ZS_FAB_B vsan 20
+  zone name z_esx01_ontap vsan 20
+  * fcid 0x140000 [pwwn 10:00:00:10:9b:11:22:02] [esx01_hba1]
+  * fcid 0x140040 [pwwn 50:0a:09:83:80:11:22:33] [ontap01_0f]
+  * fcid 0x140060 [pwwn 50:0a:09:84:80:11:22:33] [ontap02_0f]
+
+  zone name z_esx02_ontap vsan 20
+  * fcid 0x140020 [device-alias esx02_hba1]
+  * fcid 0x140040 [device-alias ontap01_0f]
+  * fcid 0x140060 [device-alias ontap02_0f]

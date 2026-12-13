@@ -1,0 +1,10 @@
+Defined configuration:
+ cfg:	OLD_CFG	z_host1
+ zone:	z_host1	host1_hba; clariion_spa0
+ alias:	clariion_spa0	50:06:01:60:41:e0:12:34
+ alias:	host1_hba	10:00:00:00:c9:aa:bb:cc
+
+Effective configuration:
+ cfg:	OLD_CFG	
+ zone:	z_host1	10:00:00:00:c9:aa:bb:cc
+		50:06:01:60:41:e0:12:34

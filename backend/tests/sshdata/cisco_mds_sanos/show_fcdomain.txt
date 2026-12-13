@@ -1,0 +1,8 @@
+The local switch is the Principal Switch.
+
+Local switch run time information:
+        State: Stable
+        Local switch WWN:    20:01:00:0d:ec:11:22:41
+        Running fabric name: 20:01:00:0d:ec:11:22:41
+        Running priority: 128
+        Current domain ID: 0x0a(10)

@@ -185,6 +185,8 @@ saída com os templates TextFSM da comunidade (ntc-templates).
 | Cisco IOS / IOS-XE | `cisco_ios`, `cisco_xe` | versão, modelo, série, uptime, inventário, LLDP |
 | Cisco NX-OS | `cisco_nxos` | idem |
 | Arista EOS | `arista_eos` | idem (+ `show hostname`) |
+| Brocade Fabric OS | `brocade_fos` | ver [SAN Fibre Channel](#san-fibre-channel) |
+| Cisco MDS (NX-OS e SAN-OS) | `cisco_nxos` ou `cisco_mds` | idem; `cisco_mds` para SAN-OS antigo |
 
 Como usar:
 1. Em **Credentials**, crie uma credencial **SSH (CLI)** com utilizador e password e/ou chave
@@ -216,9 +218,67 @@ Sem equipamentos, há um simulador SSH com as três CLIs (saída gravada em
 
 ```bash
 cd backend && python -m tests.sshsim --host 0.0.0.0 --base-port 2200
-# cisco_ios em 2200 (enable secret enablepass123), cisco_nxos em 2201, arista_eos em 2202
+# cisco_ios em 2200 (enable secret enablepass123), cisco_nxos em 2201, arista_eos em 2202,
+# Brocade FOS (fabric A) em 2203 e Cisco MDS (fabric B) em 2204
 # utilizador netops, password sshpass123
 ```
+
+## SAN Fibre Channel
+
+Os switches FC Brocade e Cisco MDS são descobertos por SSH, só com comandos de leitura. A
+descoberta não altera nada no switch: nem zoning, nem portas, nem configuração.
+
+Os parsers leem as tabelas pelos cabeçalhos e por padrões, não por colunas fixas. Assim a mesma
+descoberta serve modelos e versões diferentes. Um comando que uma versão não tenha
+(`% Invalid command`, `command not found`) conta como saída vazia e não faz falhar a descoberta.
+
+| | Brocade Fabric OS | Cisco MDS |
+|---|---|---|
+| Versões | FOS 5.x a 9.x (switches e diretores com slots) | SAN-OS 3.x, NX-OS 5.x a 9.x |
+| Comandos | `version`, `switchshow`, `chassisshow`, `fabricshow`, `islshow`, `nsshow`, `cfgshow`, `porterrshow`, `uptime` | `show version`, `show inventory`, `show interface brief`, `show interface`, `show flogi database`, `show fcns database`, `show zoneset active`, `show topology`, `show fcdomain`, `show cdp neighbors detail` |
+| Modelo | pelo `switchType` (300, 5100, 6505, 6510, 6520, G610, G620, G630, G720, G730, DCX, DCX 8510, X6, X7, 7810, 7840…); os desconhecidos aparecem como `switchType N` | pelo `show version` / `show inventory` (MDS 9124, 9148S, 9396T, 9706…) |
+| Fabric | WWN do switch principal (`fabricshow`) e nome do fabric | `Running fabric name` de cada VSAN (`show fcdomain`) |
+
+O que fica guardado em cada descoberta:
+- **Portas:** estado, tipo (F, E, TE…), velocidade, VSAN, vizinho do ISL, port-channel e
+  contadores de erros (CRC, link failures, loss of sync e loss of signal).
+- **Dispositivos com login no switch:** WWPN, WWNN, FCID, porta e alias.
+  - Tipo `initiator` ou `target`. No FOS anterior à 7, deduz-se do FC4 e dos dados de inquiry.
+  - Fabricante, pelo nome simbólico ou pelo `fcns`.
+  - Zonas onde entra.
+- **Zoning ativo:** a configuração efetiva no Brocade, o zoneset ativo no MDS. Os membros
+  `device-alias` passam a WWPN.
+- **ISLs:** aparecem na **Topology** como ligações `fc`, a violeta.
+
+Como usar:
+1. Crie uma credencial **SSH (CLI)**. Basta um utilizador só de leitura (`user` no FOS,
+   `network-operator` no MDS).
+2. Adicione cada switch como equipamento, com a credencial SSH. Pode indicar a plataforma ou
+   deixar a deteção automática:
+   - Brocade: reconhecido pelo prompt (`switch:FID128:admin>`);
+   - SAN-OS antigo: reconhecido pela resposta a `show version`.
+3. Corra a descoberta. O equipamento passa a `san-switch` e ganha a secção **Fibre Channel**,
+   com portas, logins e zonas.
+
+A página **SAN** mostra:
+- **Fabrics:** switches, principal, domain ID, initiators, targets e portas online.
+- **Redundância de fabric:** cada host e cada array deve chegar a dois fabrics.
+  - Hosts agrupados pelo nome que o driver da HBA regista (`HN:esx01`) ou pelo alias sem o
+    sufixo da porta (`esx01_hba0` e `esx01_hba1` dão `esx01`).
+  - Arrays agrupados pelo node WWN.
+  - Os que só chegam a um fabric aparecem primeiro e abrem um alerta **SAN fabrics** (warning),
+    desde que haja pelo menos dois fabrics conhecidos.
+- **Pesquisa:** em que switch e porta está um WWPN, alias ou host.
+
+**Prontidão do storage.** Quando há switches descobertos, as verificações de prontidão do ONTAP
+ganham a área **SAN fabrics**:
+- os iniciadores de cada igroup FC com LUNs têm de chegar a dois fabrics;
+- as portas FC de cada nó também.
+
+Mudanças nos switches FC ficam para depois:
+- primeiro, upgrade de firmware (`firmwaredownload` no FOS, `install all` no MDS), com as mesmas
+  aprovações dos outros jobs;
+- por fim, zoning.
 
 ## Topologia
 
@@ -343,6 +403,7 @@ O worker avalia os alertas a cada minuto (`ALERT_EVALUATION_SECONDS`). Para isso
 | Health | sensores em warning ou critical; o alerta lista os sensores | warning / critical | a saúde volta a ok |
 | Firmware compliance | a versão não está aprovada na baseline que se aplica | warning | a versão passa a estar aprovada |
 | Storage capacity | agregado acima de `STORAGE_MAX_POOL_USAGE_PERCENT` | warning; critical a partir de `ALERT_POOL_CRITICAL_PERCENT` (97) | a ocupação desce abaixo do limite |
+| SAN fabrics | host ou array FC com login num só fabric (com dois ou mais fabrics conhecidos) | warning | passa a ter login nos dois fabrics |
 | Jobs | job à espera de aprovação | info | o job é aprovado ou rejeitado |
 | Jobs | job falhado nas últimas `ALERT_FAILED_JOB_HOURS` (24) | warning | resolvido à mão (**Resolve**) |
 
@@ -488,6 +549,7 @@ ser atualizado. Correm de três formas:
 | Volumes e LUNs | estado | volume em erro | volume offline, LUN não online |
 | Discos | avarias e reconstruções | reconstrução ou cópia RAID em curso | disco avariado |
 | Rede | LIFs `up` e na porta de origem; LIFs NAS com failover e porta `up` no parceiro no mesmo broadcast domain; portas | LIF em baixo, LIF NAS sem porta no parceiro, porta de cluster em baixo | LIF fora de casa, LIF NAS sem failover, porta de dados em baixo |
+| Fabrics SAN | só se houver switches FC descobertos: iniciadores dos igroups FC com LUNs e portas FC de cada nó em dois fabrics | — | igroup ou nó só num fabric |
 | Caminhos SAN | cada iniciador de um igroup com LUNs mapeados tem sessões iSCSI ou logins FC pelos **dois nós** do par HA dono dos LUNs | caminhos só por um nó (o host perde os LUNs no takeover) | iniciador sem sessões, só um caminho por nó |
 | SMB | sessões sem continuous availability | — | há sessões que caem por momentos em cada takeover |
 | SnapMirror | relações saudáveis e sem transferências | — | relação não saudável, transferência em curso |
@@ -619,6 +681,7 @@ scripts/    smoke-test.sh
 | POST | `/api/v1/alerts/evaluate` | admin |
 | GET/POST/PATCH/DELETE | `/api/v1/notification-channels[/{id}]`, POST `/notification-channels/{id}/test` | admin |
 | POST | `/api/v1/storage/systems/{id}/readiness` | admin, operator, engineers, automation |
+| GET | `/api/v1/san/fabrics`, `/san/switches`, `/san/switches/{id}`, `/san/logins` (filtros: `q`, `kind`), `/san/zones` (filtro: `q`), `/san/redundancy` | autenticado |
 | GET | `/api/v1/health`, `/health/live`, `/health/ready` | público |
 
 ## Roadmap
@@ -632,5 +695,6 @@ scripts/    smoke-test.sh
 7. ~~Orquestração de jobs e upgrades de firmware com aprovações~~
 8. ~~Provisionamento de storage (NetApp ONTAP)~~
 9. ~~Alertas e notificações (e-mail, Teams, Slack)~~
+9b. ~~SAN Fibre Channel (Brocade, Cisco MDS): portas, logins, zoning, redundância de fabric~~
 10. Compliance, auditoria, Vault, LDAP/OIDC
 11. HTTPS, Helm, Prometheus/Grafana

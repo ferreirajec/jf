@@ -1,0 +1,8 @@
+-------------------------------------------------------------------------------
+Interface  Vsan   Admin  Admin   Status          SFP    Oper  Oper   Port
+                  Mode   Trunk                          Mode  Speed  Channel
+                         Mode                                 (Gbps)
+-------------------------------------------------------------------------------
+fc1/1      1      auto   on      up               swl    F       4     --
+fc1/2      1      auto   on      down             swl    --      --    --
+fc1/3      1      auto   on      up               swl    E       4     --

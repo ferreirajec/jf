@@ -1,0 +1,12 @@
+
+FC Topology for VSAN 1 :
+--------------------------------------------------------------------------------
+       Interface  Peer Domain Peer Interface     Peer IP Address(Switch Name)
+--------------------------------------------------------------------------------
+  port-channel1  0x15(21)       port-channel1  10.0.20.12(fabB-mds02)
+
+FC Topology for VSAN 20 :
+--------------------------------------------------------------------------------
+       Interface  Peer Domain Peer Interface     Peer IP Address(Switch Name)
+--------------------------------------------------------------------------------
+  port-channel1  0x15(21)       port-channel1  10.0.20.12(fabB-mds02)

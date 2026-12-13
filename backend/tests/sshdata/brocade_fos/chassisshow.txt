@@ -1,0 +1,28 @@
+POWER SUPPLY  Unit: 1
+Header Version:         2
+Power Consume Factor:   -20
+Factory Part Num:       23-1000172-01
+Factory Serial Num:     DZH1932J01A
+Manufacture:            Day: 12  Month:  7  Year: 2019
+Time Alive:             1207 days
+
+POWER SUPPLY  Unit: 2
+Header Version:         2
+Power Consume Factor:   -20
+Factory Part Num:       23-1000172-01
+Factory Serial Num:     DZH1932J01B
+
+FAN  Unit: 1
+Header Version:         2
+Power Consume Factor:   -10
+Factory Part Num:       60-1002877-01
+Factory Serial Num:     EAC1931H0AC
+
+CHASSIS/WWN  Unit: 1
+Header Version:         2
+Power Consume Factor:   -78
+Factory Part Num:       40-1000874-07
+Factory Serial Num:     CZJ1931L00A
+Manufacture:            Day: 11  Month:  7  Year: 2019
+
+Chassis Factory Serial Num:	 BRCCZJ1931L00A

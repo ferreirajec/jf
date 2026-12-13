@@ -298,11 +298,11 @@ async def test_problems_after_the_update(client, users, sim, queued_jobs, monkey
     real = ontap_upgrade.check_readiness
     calls = []
 
-    async def check(driver):
+    async def check(driver, fabrics=None):
         calls.append(1)
         if len(calls) > 1:  # after the update: an aggregate left on the partner
             next(iter(sim.state.aggregates.values()))["node"]["name"] = "ontap-lab-02"
-        return await real(driver)
+        return await real(driver, fabrics)
 
     monkeypatch.setattr(ontap_upgrade, "check_readiness", check)
     array = await _array(client, users["admin"], sim)

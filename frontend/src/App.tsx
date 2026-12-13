@@ -12,6 +12,7 @@ import { NewJobPage } from "./pages/NewJobPage";
 import { NotificationsPage } from "./pages/NotificationsPage";
 import { LoginPage } from "./pages/LoginPage";
 import { StoragePage } from "./pages/StoragePage";
+import { SanPage } from "./pages/SanPage";
 
 // React Flow is large: load it only when the map is opened.
 const TopologyPage = lazy(() => import("./pages/TopologyPage").then((m) => ({ default: m.TopologyPage })));
@@ -25,6 +26,7 @@ export function App() {
         <Route path="/devices/:id" element={<DeviceDetailPage />} />
         <Route path="/firmware" element={<FirmwarePage />} />
         <Route path="/storage" element={<StoragePage />} />
+        <Route path="/san" element={<SanPage />} />
         <Route path="/jobs" element={<JobsPage />} />
         <Route path="/jobs/new" element={<NewJobPage />} />
         <Route path="/jobs/:id" element={<JobDetailPage />} />

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import re
 from dataclasses import dataclass
 
 import paramiko
@@ -63,6 +64,44 @@ def _params(host: str, port: int, auth: SshAuth, timeout: float) -> dict:
     return params
 
 
+# Answers of a CLI to a command it does not have: kept as empty output, so a plugin can
+# send commands that only some releases know.
+UNSUPPORTED = re.compile(
+    r"^\s*(?:% ?Invalid|% ?Unknown|Syntax error|rbash: .*not found|.*: command not found|"
+    r"Invalid command|Unknown command)",
+    re.IGNORECASE,
+)
+
+
+def _clean_output(text: str) -> str:
+    return "" if UNSUPPORTED.match(text or "") else text
+
+
+# Fabric OS prompts: "sw1:admin> ", "sw1:FID128:admin> ", "sw1:AD0:admin> ".
+BROCADE_PROMPT = re.compile(r"^[\w.-]+:(?:FID\d+:|AD\d+:)?\w+>\s*$")
+
+
+def _guess_platform(params: dict, prompt_only: bool = False) -> str | None:
+    """Platforms SSHDetect does not know (Brocade, old MDS SAN-OS): by the prompt, then by
+    asking for the version. With ``prompt_only``, only the prompt is looked at."""
+    with ConnectHandler(device_type="terminal_server", **params) as conn:
+        conn.write_channel("\r\n")
+        output = conn.read_until_pattern(r"[>#$]\s*$", read_timeout=10)
+        if BROCADE_PROMPT.match(output.strip().splitlines()[-1] if output.strip() else ""):
+            return "brocade_fos"
+        if prompt_only:
+            return None
+        for command in ("version", "show version"):
+            output = conn.send_command_timing(command, read_timeout=20, last_read=2)
+            if re.search(r"Fabric OS", output):
+                return "brocade_fos"
+            if re.search(r"\bMDS\b|SAN-OS", output):
+                return "cisco_mds"
+            if re.search(r"NX-OS", output):
+                return "cisco_nxos"
+    return None
+
+
 def collect(
     host: str, port: int, auth: SshAuth, platform: str | None, timeout: float
 ) -> tuple[str, dict[str, str]]:
@@ -71,11 +110,15 @@ def collect(
     params = _params(host, port, auth, timeout)
     try:
         if not platform:
-            detector = SSHDetect(device_type="autodetect", **params)
-            try:
-                platform = detector.autodetect()
-            finally:
-                detector.connection.disconnect()
+            # SSHDetect waits a long time for a prompt it does not know: look first.
+            platform = _guess_platform(params, prompt_only=True)
+            if not platform:
+                detector = SSHDetect(device_type="autodetect", **params)
+                try:
+                    platform = detector.autodetect()
+                finally:
+                    detector.connection.disconnect()
+                platform = platform or _guess_platform(params)
             if not platform:
                 raise SshError(
                     "could not detect the platform; set it on the device "
@@ -84,13 +127,18 @@ def collect(
         plugin = get_ssh_plugin(platform)
         if plugin is None:
             raise SshError(f"no SSH plugin for platform {platform!r}")
-        with ConnectHandler(device_type=platform, **params) as conn:
+        with ConnectHandler(device_type=plugin.device_type_for(platform), **params) as conn:
             if auth.enable_secret and not conn.check_enable_mode():
                 conn.enable()
+            read_timeout = max(timeout * 4, 30)
             outputs = {
-                command: conn.send_command(command, read_timeout=max(timeout * 4, 30))
+                command: _clean_output(conn.send_command(command, read_timeout=read_timeout))
                 for command in plugin.commands
             }
+            for command in plugin.more_commands(outputs):
+                outputs[command] = _clean_output(
+                    conn.send_command(command, read_timeout=read_timeout * 2)
+                )
     except SshError:
         raise
     except (NetmikoBaseException, paramiko.SSHException, OSError, EOFError, ValueError) as exc:

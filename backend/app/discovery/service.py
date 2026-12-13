@@ -32,6 +32,7 @@ from app.plugins import select_snmp_plugin
 from app.plugins.base import DiscoveryResult
 from app.plugins.health import overall_status
 from app.plugins.snmp_generic import SYS_DESCR, SYS_OBJECT_ID, text
+from app.san.service import store_san
 from app.storage.base import StorageError
 from app.storage.service import discover_api, store_storage
 
@@ -268,6 +269,8 @@ async def _store(
         await _store_health(db, device, result, log)
     if result.storage is not None:
         await store_storage(db, device, result.storage)
+    if result.san is not None:
+        await store_san(db, device, result.san)
     # A partial success keeps the failed method's error visible on the run.
     partial = "; ".join(errors) or None
     device.last_discovery_error = partial

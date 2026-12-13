@@ -1,0 +1,27 @@
+switchName:	fabA-sw01
+switchType:	162.0
+switchState:	Online   
+switchMode:	Native
+switchRole:	Principal
+switchDomain:	10
+switchId:	fffc0a
+switchWwn:	10:00:c4:f5:7c:aa:bb:01
+zoning:		ON (FAB_A_CFG)
+switchBeacon:	OFF
+FC Router:	OFF
+Fabric Name:	FABRIC_A
+HIF Mode:	OFF
+Allow XISL Use:	OFF
+LS Attributes:	[FID: 128, Base Switch: No, Default Switch: Yes, Ficon Switch: No, Address Mode 0]
+
+Index Port Address  Media Speed   State       Proto
+==================================================
+  0   0   0a0000   id    N16	  Online      FC  F-Port  10:00:00:10:9b:11:22:01 
+  1   1   0a0100   id    N16	  Online      FC  F-Port  10:00:00:10:9b:33:44:01 
+  2   2   0a0200   id    N32	  Online      FC  F-Port  50:0a:09:81:80:11:22:33 
+  3   3   0a0300   id    N32	  Online      FC  F-Port  50:0a:09:82:80:11:22:33 
+  4   4   0a0400   id    N16	  No_Light    FC  
+  5   5   0a0500   --    N32	  No_Module   FC  
+  6   6   0a0600   id    N32	  Online      FC  E-Port  10:00:c4:f5:7c:aa:bb:02 "fabA-sw02" (downstream)
+  7   7   0a0700   id    N32	  In_Sync     FC  Disabled (Persistent)
+  8   8   0a0800   id    N16	  Online      FC  F-Port  10:00:00:10:9b:55:66:01 

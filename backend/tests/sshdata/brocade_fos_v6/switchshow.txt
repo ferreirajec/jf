@@ -1,0 +1,18 @@
+switchName:	oldsan01
+switchType:	71.2
+switchState:	Online
+switchMode:	Native
+switchRole:	Subordinate
+switchDomain:	3
+switchId:	fffc03
+switchWwn:	10:00:00:05:1e:0a:0b:0c
+zoning:		ON (OLD_CFG)
+switchBeacon:	OFF
+
+Area Port Media Speed State     Proto
+=====================================
+  0   0   id    N4   Online           F-Port  10:00:00:00:c9:aa:bb:cc
+  1   1   id    N4   No_Light
+  2   2   id    N8   Online           E-Port  10:00:00:05:1e:0d:0e:0f "oldsan02" (upstream)
+  3   3   id    N4   Online           F-Port  50:06:01:60:41:e0:12:34
+  4   4   --    N8   No_Module

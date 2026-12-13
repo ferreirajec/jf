@@ -1,0 +1,11 @@
+          frames      enc    crc    crc    too    too    bad    enc   disc   link   loss   loss   frjt   fbsy  c3timeout    pcs    uncor
+       tx     rx      in    err    g_eof  shrt   long   eof     out   c3    fail    sync   sig                     tx    rx     err    err
+  0:    1.2g   3.4g   0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0
+  1:  665k   7.0m     0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0
+  2:    2.1g   1.9g   0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0
+  3:    2.0g   1.8g   0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0
+  4:    0      0      0      0      0      0      0      0      0      0      3      5      7      0      0      0      0      0      0
+  5:    0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0
+  6:   12.3g  11.1g   0     1.2k   1.2k    0      0      0      0      0      0      0      0      0      0      0      0      0      0
+  7:    0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0
+  8:  300k   400k     0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0

@@ -31,6 +31,7 @@ from app.models import (
     StoragePool,
     User,
 )
+from app.san.service import redundancy
 
 EVENT_PREFIXES = ("job-failed:",)  # alerts that do not resolve by themselves
 SENSORS_SHOWN = 8
@@ -206,8 +207,32 @@ async def _job_conditions(db: AsyncSession) -> list[Condition]:
     return out
 
 
+async def _san_conditions(db: AsyncSession) -> list[Condition]:
+    """Hosts and arrays that reach a single fabric, once at least two are known."""
+    groups, _ = await redundancy(db)
+    if len({name for g in groups for name in g.fabrics}) < 2:
+        return []
+    return [
+        Condition(
+            f"san-fabric:{g.kind}:{g.name}",
+            AlertCategory.SAN,
+            AlertSeverity.WARNING,
+            f"{'Storage' if g.kind == 'storage' else 'Host'} {g.name} reaches only fabric "
+            f"{g.fabrics[0]}",
+            f"logged in with {', '.join(g.wwpns)}; with a single fabric, a switch failure or a "
+            "switch update cuts its SAN paths",
+        )
+        for g in groups
+        if g.status == "single-fabric"
+    ]
+
+
 async def current_conditions(db: AsyncSession) -> list[Condition]:
-    return [*(await _device_conditions(db)), *(await _job_conditions(db))]
+    return [
+        *(await _device_conditions(db)),
+        *(await _job_conditions(db)),
+        *(await _san_conditions(db)),
+    ]
 
 
 async def evaluate_alerts(db: AsyncSession) -> Changes:

@@ -1,0 +1,39 @@
+{
+ Type Pid    COS     PortName                NodeName                 TTL(sec)
+ N    0a0000;      3;10:00:00:10:9b:11:22:01;20:00:00:10:9b:11:22:01; na
+    FC4s: FCP
+    PortSymb: [43] "Emulex PPN-10:00:00:10:9b:11:22:01"
+    NodeSymb: [40] "Emulex LPe32002-M2 FV12.8.340.4 DV14.0 HN:esx01"
+    Fabric Port Name: 20:00:c4:f5:7c:aa:bb:01
+    Permanent Port Name: 10:00:00:10:9b:11:22:01
+    Port Index: 0
+    Share Area: No
+    Device Shared in Other AD: No
+    Redirect: No
+    Partial: No
+    LSAN: No
+    Device link speed: 16G
+    Device type: Physical Initiator
+ N    0a0100;      3;10:00:00:10:9b:33:44:01;20:00:00:10:9b:33:44:01; na
+    FC4s: FCP
+    NodeSymb: [38] "QLE2742 FW:v9.08.02 DVR:v10.02.08.00-k"
+    Port Index: 1
+    Device type: Physical Initiator
+ N    0a0200;      3;50:0a:09:81:80:11:22:33;50:0a:09:80:80:11:22:33; na
+    FC4s: FCP
+    PortSymb: [43] "NetApp FC Target Adapter (32xx) ontap-01:0e"
+    NodeSymb: [26] "NetApp FAS8300 (ontap-01)"
+    Port Index: 2
+    Device type: Physical Target
+ N    0a0300;      3;50:0a:09:82:80:11:22:33;50:0a:09:80:80:11:22:33; na
+    FC4s: FCP
+    PortSymb: [43] "NetApp FC Target Adapter (32xx) ontap-02:0e"
+    NodeSymb: [26] "NetApp FAS8300 (ontap-02)"
+    Port Index: 3
+    Device type: Physical Target
+ N    0a0800;      3;10:00:00:10:9b:55:66:01;20:00:00:10:9b:55:66:01; na
+    FC4s: FCP
+    NodeSymb: [40] "Emulex LPe32002-M2 FV12.8.340.4 HN:esx03"
+    Port Index: 8
+    Device type: Physical Initiator
+The Local Name Server has 5 entries }

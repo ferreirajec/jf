@@ -97,8 +97,11 @@ def _plural(n: int, word: str) -> str:
 class Context:
     """Reads each collection once and keeps what the checks share."""
 
-    def __init__(self, driver: OntapDriver):
+    def __init__(self, driver: OntapDriver, fabrics: dict[str, set[str]] | None = None):
         self.driver = driver
+        # WWPN -> fabrics it is logged in to, from the discovered FC switches (None: not
+        # known, the fabric check is skipped).
+        self.fabrics = fabrics
         self._cache: dict[tuple, list[dict]] = {}
         self.partners: dict[str, set[str]] = {}
         self.lif_node: dict[tuple[str | None, str], str | None] = {}
@@ -602,6 +605,91 @@ async def check_san_paths(ctx: Context) -> list[Check]:
     return out
 
 
+async def check_fabrics(ctx: Context) -> list[Check]:
+    """FC hosts and array ports in both fabrics, as the discovered FC switches see them."""
+    area = "SAN fabrics"
+    if ctx.fabrics is None:
+        return []
+    igroups = [
+        g
+        for g in await ctx.records(
+            "/api/protocols/san/igroups", "name,svm.name,protocol,initiators.name"
+        )
+        if g.get("protocol") in ("fcp", "mixed")
+    ]
+    maps = await ctx.records(
+        "/api/protocols/san/lun-maps", "svm.name,lun.name,lun.node.name,igroup.name"
+    )
+    mapped = {(_get(m, "svm.name"), _get(m, "igroup.name")) for m in maps}
+    lifs = await ctx.records(
+        "/api/network/fc/interfaces", "name,svm.name,wwpn,location.home_node.name,state"
+    )
+    if not lifs and not any((_get(g, "svm.name"), g.get("name")) in mapped for g in igroups):
+        return []
+    if not ctx.fabrics:
+        return [
+            Check(
+                area,
+                INFO,
+                "no FC switch discovered: add the Brocade / Cisco MDS switches with an SSH "
+                "credential to check that hosts and array reach both fabrics",
+            )
+        ]
+    out: list[Check] = []
+    by_node: dict[str, set[str]] = defaultdict(set)
+    for lif in lifs:
+        node = _get(lif, "location.home_node.name") or "?"
+        by_node[node] |= ctx.fabrics.get((lif.get("wwpn") or "").lower(), set())
+    for node, names in sorted(by_node.items()):
+        if len(names) == 1:
+            out.append(
+                Check(
+                    area,
+                    WARNING,
+                    f"the FC ports of node {node} reach only fabric {next(iter(names))}",
+                )
+            )
+        elif not names:
+            out.append(
+                Check(area, INFO, f"the FC ports of node {node} are not seen by any known switch")
+            )
+    good, unseen = [], []
+    for g in igroups:
+        svm, group = _get(g, "svm.name"), g.get("name") or "?"
+        if (svm, group) not in mapped:
+            continue
+        names: set[str] = set()
+        for initiator in g.get("initiators") or []:
+            names |= ctx.fabrics.get((initiator.get("name") or "").lower(), set())
+        label = f"{svm}/{group}"
+        if not names:
+            unseen.append(label)
+        elif len(names) == 1:
+            out.append(
+                Check(
+                    area,
+                    WARNING,
+                    f"{label}: its initiators reach only fabric {next(iter(names))}; "
+                    "a fabric failure or a switch update cuts the host off",
+                )
+            )
+        else:
+            good.append(f"{label} ({', '.join(sorted(names))})")
+    if unseen:
+        out.append(
+            Check(area, INFO, f"igroups not seen by any known switch: {_names(sorted(unseen))}")
+        )
+    if good:
+        out.append(
+            Check(
+                area,
+                OK,
+                f"{_plural(len(good), 'igroup')} in two fabrics: {_names(good)}",
+            )
+        )
+    return out
+
+
 async def check_smb(ctx: Context) -> list[Check]:
     area = "SMB"
     svms = await ctx.records("/api/svm/svms", "name,cifs.enabled")
@@ -719,6 +807,7 @@ CHECKS: tuple[Callable[[Context], Awaitable[list[Check]]], ...] = (
     check_disks,
     check_network,
     check_san_paths,
+    check_fabrics,
     check_smb,
     check_snapmirror,
     check_events,
@@ -732,6 +821,7 @@ AREAS = {
     check_disks: "Disks",
     check_network: "Network",
     check_san_paths: "SAN paths",
+    check_fabrics: "SAN fabrics",
     check_smb: "SMB",
     check_snapmirror: "SnapMirror",
     check_events: "Events",
@@ -741,8 +831,10 @@ AREAS = {
 ESSENTIAL = (check_cluster, check_ha, check_aggregates, check_network, check_san_paths)
 
 
-async def check_readiness(driver: OntapDriver) -> Report:
-    ctx = Context(driver)
+async def check_readiness(
+    driver: OntapDriver, fabrics: dict[str, set[str]] | None = None
+) -> Report:
+    ctx = Context(driver, fabrics)
     report = Report()
     for check in CHECKS:
         try:

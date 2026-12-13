@@ -27,6 +27,7 @@ class AlertCategory(enum.StrEnum):
     REACHABILITY = "reachability"  # the last discovery could not reach the device
     CAPACITY = "capacity"  # storage pool above the usage limit
     JOB = "job"  # job failed, or waiting for an approval
+    SAN = "san"  # FC host or storage array logged in to a single fabric
 
 
 class AlertStatus(enum.StrEnum):

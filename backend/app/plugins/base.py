@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 if TYPE_CHECKING:
     from app.discovery.snmp import SnmpClient
+    from app.plugins.san import SanInventory
     from app.storage.base import StorageInventory
 
 
@@ -116,6 +117,8 @@ class DiscoveryResult:
     health: list[HealthSensorInfo] | None = None
     # Pools, SVMs, volumes and LUNs of a storage array (API discovery only).
     storage: StorageInventory | None = None
+    # Fibre Channel switches: ports, logins, active zoning and fabrics.
+    san: SanInventory | None = None
 
 
 class SnmpDiscoveryPlugin:
@@ -160,6 +163,17 @@ class SshDiscoveryPlugin:
     platforms: ClassVar[tuple[str, ...]] = ()
     commands: ClassVar[tuple[str, ...]] = ()
     enterprise_ids: ClassVar[tuple[int, ...]] = ()
+
+    # Platforms that Netmiko knows under another name (e.g. old MDS SAN-OS -> cisco_nxos).
+    connect_as: ClassVar[dict[str, str]] = {}
+
+    def device_type_for(self, platform: str) -> str:
+        return self.connect_as.get(platform, platform)
+
+    def more_commands(self, outputs: dict[str, str]) -> tuple[str, ...]:
+        """Commands to run in the same session once ``commands`` have run, chosen from
+        their output (e.g. the FC commands only when ``show version`` says MDS)."""
+        return ()
 
     def parse(self, outputs: dict[str, str]) -> DiscoveryResult:
         raise NotImplementedError

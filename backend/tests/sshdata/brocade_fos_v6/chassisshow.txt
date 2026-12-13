@@ -1,0 +1,5 @@
+CHASSIS/WWN  Unit: 1
+Header Version:         2
+Power Consume Factor:   -3
+Factory Part Num:       40-1000569-04
+Factory Serial Num:     ALJ0634E07H

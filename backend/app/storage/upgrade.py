@@ -41,6 +41,7 @@ from app.models import (
     RunStatus,
     TargetStatus,
 )
+from app.san.service import fabrics_of_wwpns
 from app.storage.base import Hooks, StorageError
 from app.storage.ontap import OntapDriver, _get
 from app.storage.readiness import Report, check_readiness
@@ -122,8 +123,10 @@ async def _validate(driver: OntapDriver, version: str, hooks: Hooks, times: Upda
     )
 
 
-async def _health(driver: OntapDriver, hooks: Hooks, when: str) -> Report:
-    report = await check_readiness(driver)
+async def _health(
+    driver: OntapDriver, hooks: Hooks, when: str, fabrics: dict[str, set[str]] | None = None
+) -> Report:
+    report = await check_readiness(driver, fabrics)
     await hooks.log(f"Storage health checks {when}: {report.summary()}\n{report.text()}")
     return report
 
@@ -135,7 +138,12 @@ def _first(report: Report) -> str:
 
 
 async def update_cluster(
-    driver: OntapDriver, image: ImageSpec, options: Options, hooks: Hooks, times: UpdateTimes
+    driver: OntapDriver,
+    image: ImageSpec,
+    options: Options,
+    hooks: Hooks,
+    times: UpdateTimes,
+    fabrics: dict[str, set[str]] | None = None,
 ) -> Outcome:
     driver.hooks = hooks
     await hooks.step("pre-checks")
@@ -162,7 +170,7 @@ async def update_cluster(
         raise StorageError(
             f"package {image.version} is not on the cluster and the image has no URL"
         )
-    report = await _health(driver, hooks, "before the update")
+    report = await _health(driver, hooks, "before the update", fabrics)
     if not report.ready:
         raise StorageError("storage not ready for the update: " + _first(report))
 
@@ -258,7 +266,7 @@ async def update_cluster(
         )
     for attempt in range(times.post_check_attempts):
         # After the last giveback, LIFs revert and hosts log back in within a few minutes.
-        report = await _health(driver, hooks, "after the update")
+        report = await _health(driver, hooks, "after the update", fabrics)
         if report.ready or attempt == times.post_check_attempts - 1:
             break
         await hooks.log(f"Checking again in {times.poll_interval:.0f} s\n")
@@ -335,6 +343,7 @@ async def run_ontap_upgrade_target(factory, job_id: int, target_id: int) -> str:
                     _options(job),
                     Hooks(step=step, log=log, check_cancel=check_cancel),
                     times,
+                    await fabrics_of_wwpns(db),
                 )
         except StorageError as exc:
             target.status = TargetStatus.FAILED

@@ -1,0 +1,8 @@
+Switch ID   Worldwide Name           Enet IP Addr    FC IP Addr      Name
+-------------------------------------------------------------------------
+ 10: fffc0a 10:00:c4:f5:7c:aa:bb:01 10.0.10.11      0.0.0.0        >"fabA-sw01"
+ 11: fffc0b 10:00:c4:f5:7c:aa:bb:02 10.0.10.12      0.0.0.0         "fabA-sw02"
+
+The Fabric has 2 switches
+
+Fabric Name: FABRIC_A
