@@ -21,6 +21,16 @@ FABRIC = "10:00:00:27:f8:aa:bb:cc"
 
 
 async def _scenario(client, headers, ontap_sim) -> dict:
+    # The array's FC LIF behind the target login on mds-a: recognised by its WWPN.
+    ontap_sim.state.fc_lifs = [
+        {
+            "name": "fc_n1_0e",
+            "svm": {"name": "svm_san"},
+            "wwpn": "20:01:00:a0:98:00:00:01",
+            "state": "up",
+            "location": {"home_node": {"name": "ontap-01"}, "home_port": {"name": "0e"}},
+        }
+    ]
     ids = {"array": await _array(client, headers, ontap_sim)}
     for name, ip, kind in (
         ("spine-01", "10.0.0.1", "switch"),
@@ -325,17 +335,20 @@ async def test_datacenter_diagram(client, admin_headers, ontap_sim):
         "vmnic4",
         "Ethernet1/7",
     }
-    # Seen by the switch and by the host: one link from each source, one edge.
+    # Seen by the switch and by the host: one cable, one link (the host's view, which knows
+    # the VLANs), noted as confirmed by the switch.
     leaf2 = link("hvm01.lab.local", "leaf-02", "ethernet")
-    assert {lk["source_port"] for lk in leaf2["links"]} | {
-        lk["target_port"] for lk in leaf2["links"]
-    } >= {"ens1f1", "Ethernet1/5"}
+    (lk,) = leaf2["links"]
+    assert {lk["source_port"], lk["target_port"]} == {"ens1f1", "Ethernet1/5"}
+    assert lk["detail"] == "b4:7a:f1:00:21:02 · seen by switch (LLDP)"
     link("fw-edge", "spine-01", "ethernet")
 
     hba = link("hvm01.lab.local", "mds-a", "fc")
     assert any(lk["detail"] == "21:00:f4:e9:d4:a1:b2:c3" for lk in hba["links"])
     target = link("mds-a", "ontap-lab", "fc")
-    assert target["links"][0]["detail"] == "fabric mds-a VSAN 10"
+    (lk,) = target["links"]
+    assert lk["detail"] == "fabric mds-a VSAN 10 · LIF fc_n1_0e · 20:01:00:a0:98:00:00:01"
+    assert {lk["source_port"], lk["target_port"]} == {"fc1/9", "ontap-01 0e"}
 
     to_array = link(hvm01["group"], "ontap-lab", "storage")
     lk = next(x for x in to_array["links"] if x["detail"] == "NFS")
