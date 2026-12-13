@@ -58,4 +58,5 @@ class StorageLun(_DeviceOwned, Base):
     volume: Mapped[str | None] = mapped_column(String(255))
     size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     os_type: Mapped[str | None] = mapped_column(String(32))
+    serial_number: Mapped[str | None] = mapped_column(String(64))
     igroups: Mapped[list[str]] = mapped_column(JSON, default=list)

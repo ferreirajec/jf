@@ -53,6 +53,9 @@ export function Layout() {
             <NavLink to="/san" className={({ isActive }) => (isActive ? "underline" : "")}>
               SAN
             </NavLink>
+            <NavLink to="/compute" className={({ isActive }) => (isActive ? "underline" : "")}>
+              Compute
+            </NavLink>
             <NavLink to="/jobs" className={({ isActive }) => (isActive ? "underline" : "")}>
               Jobs
               {awaiting > 0 && (

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar
 
 if TYPE_CHECKING:
+    from app.compute.base import ComputeInventory
     from app.discovery.snmp import SnmpClient
     from app.plugins.san import SanInventory
     from app.storage.base import StorageInventory
@@ -119,6 +120,8 @@ class DiscoveryResult:
     storage: StorageInventory | None = None
     # Fibre Channel switches: ports, logins, active zoning and fabrics.
     san: SanInventory | None = None
+    # Clusters, hosts, VMs, datastores and networks of a virtualisation manager.
+    compute: ComputeInventory | None = None
 
 
 class SnmpDiscoveryPlugin:

@@ -4,6 +4,7 @@ from app.api.v1 import (
     alerts,
     audit,
     auth,
+    compute,
     credentials,
     devices,
     firmware,
@@ -26,6 +27,7 @@ api_router.include_router(firmware.router)
 api_router.include_router(topology.router)
 api_router.include_router(storage.router)
 api_router.include_router(san.router)
+api_router.include_router(compute.router)
 api_router.include_router(jobs.router)
 api_router.include_router(alerts.router)
 api_router.include_router(audit.router)

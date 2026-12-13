@@ -156,7 +156,7 @@ export function CredentialsPage() {
         <div>
           <h1 className="text-xl font-semibold">Credentials</h1>
           <p className="text-sm text-slate-500">
-            SNMP, SSH and API (storage array) access used for discovery and jobs. Community strings, passwords and keys are stored encrypted and never
+            SNMP, SSH and API (storage array, vCenter) access used for discovery and jobs. Community strings, passwords and keys are stored encrypted and never
             shown again — or kept in HashiCorp Vault and read when they are used.
           </p>
           {v?.configured && (
@@ -190,7 +190,7 @@ export function CredentialsPage() {
                 <option value="snmp-v3">SNMP v3</option>
                 <option value="snmp-v2c">SNMP v2c</option>
                 <option value="ssh">SSH (CLI)</option>
-                <option value="api">API (storage arrays)</option>
+                <option value="api">API (storage arrays, vCenter)</option>
               </select>
             </Field>
             <Field label="Description">{input("description", "text", false)}</Field>

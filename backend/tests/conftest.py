@@ -242,3 +242,16 @@ def vault(vault_server, monkeypatch):
     client.reset()
     yield vault_server.state
     client.reset()
+
+
+@pytest.fixture(scope="session")
+def vcsim_server():
+    from tests import vcsim
+
+    if vcsim.binary() is None:
+        if os.environ.get("REQUIRE_VCSIM"):
+            pytest.fail("vcsim not found and REQUIRE_VCSIM is set")
+        pytest.skip("vcsim (govmomi vCenter simulator) not installed")
+    running = vcsim.start()
+    yield running
+    running.stop()

@@ -1,0 +1,94 @@
+import type { ComputeConnection, ConnectionStatus, HostNic, PowerState } from "../types/api";
+
+/** The virtualisation platforms a device can be discovered through. */
+export const COMPUTE_PLATFORMS = ["vmware_vcenter"] as const;
+
+export const PLATFORM_LABEL: Record<string, string> = {
+  vmware_vcenter: "VMware vCenter / ESXi",
+  netapp_ontap: "NetApp ONTAP",
+};
+
+export function isComputePlatform(platform: string | null | undefined): boolean {
+  return !!platform && (COMPUTE_PLATFORMS as readonly string[]).includes(platform);
+}
+
+export const POWER_STYLE: Record<PowerState, string> = {
+  on: "bg-emerald-100 text-emerald-800",
+  off: "bg-slate-200 text-slate-700",
+  suspended: "bg-amber-100 text-amber-800",
+  unknown: "bg-slate-100 text-slate-500",
+};
+
+export const STATUS_STYLE: Record<ConnectionStatus, string> = {
+  matched: "bg-emerald-100 text-emerald-800",
+  unmatched: "bg-slate-100 text-slate-600",
+  ambiguous: "bg-amber-100 text-amber-800",
+  down: "bg-red-100 text-red-700",
+};
+
+/** 25000 -> "25G", 1000 -> "1G", 100 -> "100M". */
+export function formatSpeed(mbps: number | null | undefined): string {
+  if (mbps == null) return "—";
+  if (mbps >= 1000) return `${Number.isInteger(mbps / 1000) ? mbps / 1000 : (mbps / 1000).toFixed(1)}G`;
+  return `${mbps}M`;
+}
+
+/** 2294 MHz -> "2.29 GHz"; a cluster total of 96000 -> "96.0 GHz". */
+export function formatMhz(mhz: number | null | undefined): string {
+  if (mhz == null) return "—";
+  return mhz >= 1000 ? `${(mhz / 1000).toFixed(mhz >= 10000 ? 1 : 2)} GHz` : `${mhz} MHz`;
+}
+
+/** How a connection was found, in words. */
+const VIA_LABEL: Record<string, string> = {
+  "hypervisor-cdp": "CDP (host)",
+  "hypervisor-lldp": "LLDP (host)",
+  "switch-cdp": "CDP (switch)",
+  "switch-lldp": "LLDP (switch)",
+  "fc-login": "FC login",
+  "nfs-export": "NFS export",
+  "lun-id": "LUN id",
+};
+
+export function viaLabel(via: string[]): string {
+  return via.map((v) => VIA_LABEL[v] ?? v).join(" + ");
+}
+
+/** Seen from both ends (the host and the switch agree). */
+export function confirmed(c: ComputeConnection): boolean {
+  return c.via.some((v) => v.startsWith("hypervisor-")) && c.via.some((v) => v.startsWith("switch-"));
+}
+
+/** What the host says is at the other end of a NIC: "leaf-01 Ethernet1/5". */
+export function peerLabel(nic: HostNic): string {
+  if (!nic.peer) return "";
+  return [nic.peer.system ?? nic.peer.address ?? nic.peer.chassis_id, nic.peer.port].filter(Boolean).join(" ");
+}
+
+export interface ConnectionCounts {
+  total: number;
+  matched: number;
+  problems: number; // down, ambiguous
+}
+
+export function countConnections(rows: ComputeConnection[]): ConnectionCounts {
+  return {
+    total: rows.length,
+    matched: rows.filter((c) => c.status === "matched").length,
+    problems: rows.filter((c) => c.status === "down" || c.status === "ambiguous").length,
+  };
+}
+
+/** Filter for the connections table: matches host, ports, MAC/WWPN and the far end. */
+export function connectionMatches(c: ComputeConnection, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return [c.source, c.source_port, c.source_detail, c.target_name, c.target_port, c.target_detail]
+    .filter(Boolean)
+    .some((v) => (v as string).toLowerCase().includes(q));
+}
+
+/** "Prod/SQL" folders and the datacenter, for a VM's location line. */
+export function location(parts: (string | null | undefined)[]): string {
+  return parts.filter(Boolean).join(" / ") || "—";
+}

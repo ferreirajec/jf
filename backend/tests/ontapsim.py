@@ -71,6 +71,9 @@ def release(version: str) -> dict:
     }
 
 
+SERIAL_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+
 def _uuid() -> str:
     return str(uuidlib.uuid4())
 
@@ -405,6 +408,8 @@ class State:
             "location": {"volume": {"name": volume_name}},
             "space": {"size": size},
             "status": {"state": "online"},
+            # 12 characters; the host sees the LUN as naa.600a0980 + their hex
+            "serial_number": "".join(secrets.choice(SERIAL_CHARS) for _ in range(12)),
         }
         self.luns[u] = lun
         return lun

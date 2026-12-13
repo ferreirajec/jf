@@ -8,7 +8,11 @@ DRIVERS = {OntapDriver.platform: OntapDriver}
 
 
 def api_platforms() -> list[str]:
-    return list(DRIVERS)
+    """Every platform a device can be discovered through by API: storage arrays and
+    virtualisation managers."""
+    from app.compute.drivers import compute_platforms
+
+    return list(DRIVERS) + compute_platforms()
 
 
 def driver_for(

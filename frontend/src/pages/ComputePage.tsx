@@ -1,0 +1,747 @@
+import { useQuery } from "@tanstack/react-query";
+import { Fragment, useState, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { StatusBadge } from "../components/StatusBadge";
+import { UsageBar } from "../components/UsageBar";
+import { api } from "../services/api";
+import type { ComputeConnection, ComputeHost, ComputeVm, ConnectionKind, PowerState } from "../types/api";
+import {
+  POWER_STYLE,
+  PLATFORM_LABEL,
+  STATUS_STYLE,
+  confirmed,
+  connectionMatches,
+  countConnections,
+  formatMhz,
+  formatSpeed,
+  location,
+  peerLabel,
+  viaLabel,
+} from "../utils/compute";
+import { formatDate } from "../utils/format";
+import { formatCapacity } from "../utils/storage";
+
+const TABS = [
+  ["overview", "Overview"],
+  ["hosts", "Hosts"],
+  ["vms", "Virtual machines"],
+  ["datastores", "Datastores"],
+  ["networks", "Networks"],
+  ["connections", "Connections"],
+] as const;
+type Tab = (typeof TABS)[number][0];
+const VM_PAGE = 100;
+
+function Stat({ label, value, detail }: { label: string; value: ReactNode; detail?: ReactNode }) {
+  return (
+    <div className="rounded-lg bg-white p-4 shadow">
+      <div className="text-xs uppercase tracking-wide text-slate-500">{label}</div>
+      <div className="text-2xl font-semibold">{value}</div>
+      {detail && <div className="text-xs text-slate-500">{detail}</div>}
+    </div>
+  );
+}
+
+function Power({ state }: { state: PowerState | string | null }) {
+  const s = (state ?? "unknown") as PowerState;
+  return <span className={`rounded px-1.5 py-0.5 text-xs ${POWER_STYLE[s] ?? POWER_STYLE.unknown}`}>{s}</span>;
+}
+
+function Th({ children }: { children?: ReactNode }) {
+  return <th className="py-1.5 pr-3 font-medium">{children}</th>;
+}
+
+function Table({ head, children, label }: { head: ReactNode[]; children: ReactNode; label: string }) {
+  return (
+    <div className="overflow-x-auto rounded-lg bg-white p-4 shadow">
+      <table className="w-full text-left text-sm" aria-label={label}>
+        <thead className="text-xs uppercase tracking-wide text-slate-500">
+          <tr>
+            {head.map((h, i) => (
+              <Th key={i}>{h}</Th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+    </div>
+  );
+}
+
+function DeviceLink({ id, name }: { id: number | null; name: string | null }) {
+  if (id == null) return <span className="text-slate-600">{name ?? "—"}</span>;
+  return (
+    <Link to={`/devices/${id}`} className="text-sky-700 hover:underline">
+      {name ?? `device ${id}`}
+    </Link>
+  );
+}
+
+// --- overview ---------------------------------------------------------------------------
+
+function Overview({ deviceId }: { deviceId: string }) {
+  const summary = useQuery({ queryKey: ["compute", "summary"], queryFn: api.computeSummary });
+  const clusters = useQuery({
+    queryKey: ["compute", "clusters", deviceId],
+    queryFn: () => api.computeClusters(deviceId || undefined),
+  });
+  const s = summary.data;
+  if (!s) return null;
+  const managers = deviceId ? s.managers.filter((m) => String(m.device_id) === deviceId) : s.managers;
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+        <Stat
+          label="Hosts"
+          value={s.hosts}
+          detail={[
+            `${s.clusters} cluster(s)`,
+            s.hosts_maintenance > 0 && `${s.hosts_maintenance} in maintenance`,
+            s.hosts_disconnected > 0 && `${s.hosts_disconnected} not connected`,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        />
+        <Stat label="Virtual machines" value={s.vms} detail={`${s.vms_on} powered on · ${s.templates} template(s)`} />
+        <Stat label="vCPU / cores" value={`${s.vcpus} / ${s.cpu_cores}`} detail="vCPUs of powered-on VMs per physical core" />
+        <Stat
+          label="Memory"
+          value={formatCapacity(s.vm_memory_bytes)}
+          detail={`configured on powered-on VMs, of ${formatCapacity(s.memory_bytes)} in the hosts`}
+        />
+        <Stat
+          label="Datastores"
+          value={s.datastores}
+          detail={
+            s.datastore_capacity_bytes > 0 && (
+              <UsageBar
+                used={s.datastore_capacity_bytes - s.datastore_free_bytes}
+                size={s.datastore_capacity_bytes}
+                limit={85}
+              />
+            )
+          }
+        />
+      </div>
+
+      <Table
+        label="Virtualisation managers"
+        head={["Manager", "Platform", "Version", "Status", "Clusters", "Hosts", "VMs (on)", "Discovered"]}
+      >
+        {managers.map((m) => (
+          <tr key={m.device_id} className="border-t align-top">
+            <td className="py-1.5 pr-3">
+              <DeviceLink id={m.device_id} name={m.hostname} />
+              <div className="text-xs text-slate-500">{m.management_ip}</div>
+            </td>
+            <td className="pr-3">{PLATFORM_LABEL[m.platform ?? ""] ?? m.platform}</td>
+            <td className="pr-3">{[m.model, m.version].filter(Boolean).join(" ") || "—"}</td>
+            <td className="pr-3">
+              <StatusBadge status={m.status} />
+              {m.last_discovery_error && <div className="mt-1 max-w-sm text-xs text-red-600">{m.last_discovery_error}</div>}
+            </td>
+            <td className="pr-3">{m.clusters}</td>
+            <td className="pr-3">{m.hosts}</td>
+            <td className="pr-3">
+              {m.vms} ({m.vms_on})
+            </td>
+            <td className="pr-3 text-xs text-slate-500">{formatDate(m.last_discovered_at)}</td>
+          </tr>
+        ))}
+      </Table>
+
+      {clusters.data && clusters.data.length > 0 && (
+        <Table label="Clusters" head={["Cluster", "Datacenter", "Hosts", "VMs", "CPU", "Memory", "HA", "DRS"]}>
+          {clusters.data.map((c) => (
+            <tr key={c.id} className="border-t">
+              <td className="py-1.5 pr-3 font-medium">{c.name}</td>
+              <td className="pr-3">{c.datacenter}</td>
+              <td className="pr-3">{c.host_count ?? "—"}</td>
+              <td className="pr-3">{c.vm_count}</td>
+              <td className="pr-3">{formatMhz(c.cpu_mhz)}</td>
+              <td className="pr-3">{formatCapacity(c.memory_bytes)}</td>
+              <td className="pr-3">{c.ha_enabled == null ? "—" : c.ha_enabled ? "on" : "off"}</td>
+              <td className="pr-3">{c.drs_enabled == null ? "—" : c.drs_enabled ? "on" : "off"}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+    </div>
+  );
+}
+
+// --- hosts ------------------------------------------------------------------------------
+
+function HostDetail({ host, links }: { host: ComputeHost; links: ComputeConnection[] }) {
+  const linkOf = (port: string) => links.find((c) => c.source_port === port);
+  return (
+    <div className="grid gap-4 bg-slate-50 p-3 lg:grid-cols-2">
+      <div>
+        <h3 className="mb-1 text-xs font-semibold uppercase text-slate-500">Physical NICs</h3>
+        <table className="w-full text-xs" aria-label={`NICs of ${host.name}`}>
+          <tbody>
+            {host.nics.map((n) => {
+              const c = linkOf(n.name);
+              return (
+                <tr key={n.name} className="border-t">
+                  <td className="py-1 pr-2 font-mono">{n.name}</td>
+                  <td className="pr-2 font-mono text-slate-500">{n.mac}</td>
+                  <td className="pr-2">{n.link_up === false ? <span className="text-red-600">down</span> : formatSpeed(n.speed_mbps)}</td>
+                  <td className="pr-2">{n.switch ?? "—"}</td>
+                  <td className="pr-2">
+                    {c?.status === "matched" ? (
+                      <>
+                        <DeviceLink id={c.target_device_id} name={c.target_name} /> {c.target_port}
+                      </>
+                    ) : (
+                      peerLabel(n) || <span className="text-slate-400">not seen</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div>
+        <h3 className="mb-1 text-xs font-semibold uppercase text-slate-500">Storage adapters</h3>
+        <table className="w-full text-xs" aria-label={`HBAs of ${host.name}`}>
+          <tbody>
+            {host.hbas.map((a) => {
+              const c = linkOf(a.name);
+              return (
+                <tr key={a.name} className="border-t">
+                  <td className="py-1 pr-2 font-mono">{a.name}</td>
+                  <td className="pr-2">{a.kind}</td>
+                  <td className="pr-2 font-mono text-slate-500">{a.wwpn ?? a.iqn ?? ""}</td>
+                  <td className="pr-2">{a.model}</td>
+                  <td className="pr-2">
+                    {c?.status === "matched" && (
+                      <>
+                        <DeviceLink id={c.target_device_id} name={c.target_name} /> {c.target_port}
+                      </>
+                    )}
+                    {!c && a.status}
+                    {c && c.status !== "matched" && <span className="text-slate-400">{c.status}</span>}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        <dl className="mt-3 grid grid-cols-2 gap-1 text-xs">
+          <dt className="text-slate-500">BIOS UUID</dt>
+          <dd className="font-mono">{host.uuid ?? "—"}</dd>
+          <dt className="text-slate-500">CPU</dt>
+          <dd>
+            {host.cpu_model} · {host.cpu_sockets}×, {host.cpu_cores} cores, {host.cpu_threads} threads
+          </dd>
+          <dt className="text-slate-500">Hypervisor</dt>
+          <dd>{host.hypervisor}</dd>
+        </dl>
+      </div>
+    </div>
+  );
+}
+
+function Hosts({ deviceId }: { deviceId: string }) {
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState<number | null>(null);
+  const hosts = useQuery({
+    queryKey: ["compute", "hosts", deviceId, q],
+    queryFn: () => api.computeHosts({ device_id: deviceId || undefined, q: q || undefined }),
+  });
+  const links = useQuery({
+    queryKey: ["compute", "connections", deviceId],
+    queryFn: () => api.computeConnections({ device_id: deviceId || undefined }),
+  });
+  return (
+    <div className="space-y-3">
+      <input
+        className="w-72 rounded border px-2 py-1 text-sm"
+        placeholder="Search name, serial, model, IP"
+        aria-label="Search hosts"
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+      />
+      <Table
+        label="Hosts"
+        head={["Host", "Cluster", "Hardware", "Serial", "CPU", "Memory", "Version", "State", "VMs"]}
+      >
+        {hosts.data?.map((h) => (
+          <Fragment key={h.id}>
+            <tr className="border-t align-top">
+              <td className="py-1.5 pr-3">
+                <button
+                  className="text-left font-medium text-sky-700 hover:underline"
+                  aria-expanded={open === h.id}
+                  onClick={() => setOpen(open === h.id ? null : h.id)}
+                >
+                  {h.name}
+                </button>
+                <div className="text-xs text-slate-500">{h.management_ip}</div>
+              </td>
+              <td className="pr-3">{h.cluster ?? <span className="text-slate-400">standalone</span>}</td>
+              <td className="pr-3">
+                {h.vendor} {h.model}
+              </td>
+              <td className="pr-3 font-mono text-xs">
+                {h.server_device_id != null ? (
+                  <Link to={`/devices/${h.server_device_id}`} className="text-sky-700 hover:underline" title="Server in the inventory">
+                    {h.serial_number}
+                  </Link>
+                ) : (
+                  (h.serial_number ?? "—")
+                )}
+              </td>
+              <td className="pr-3">
+                {h.cpu_cores ?? "?"} cores · {formatMhz(h.cpu_mhz)}
+              </td>
+              <td className="pr-3">{formatCapacity(h.memory_bytes)}</td>
+              <td className="pr-3">{h.version ?? "—"}</td>
+              <td className="pr-3">
+                {h.maintenance ? (
+                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800">maintenance</span>
+                ) : h.connection_state && h.connection_state !== "connected" ? (
+                  <span className="rounded bg-red-100 px-1.5 py-0.5 text-xs text-red-700">{h.connection_state}</span>
+                ) : (
+                  <Power state={h.power_state} />
+                )}
+              </td>
+              <td className="pr-3">
+                <Link to={`/compute?tab=vms&host=${encodeURIComponent(h.name)}`} className="text-sky-700 hover:underline">
+                  {h.vm_count}
+                </Link>
+              </td>
+            </tr>
+            {open === h.id && (
+              <tr>
+                <td colSpan={9}>
+                  <HostDetail host={h} links={(links.data ?? []).filter((c) => c.source === h.name)} />
+                </td>
+              </tr>
+            )}
+          </Fragment>
+        ))}
+      </Table>
+    </div>
+  );
+}
+
+// --- virtual machines ----------------------------------------------------------------------
+
+function VmDetail({ vm }: { vm: ComputeVm }) {
+  return (
+    <div className="grid gap-4 bg-slate-50 p-3 text-xs lg:grid-cols-3">
+      <dl className="grid grid-cols-2 gap-1">
+        <dt className="text-slate-500">Location</dt>
+        <dd>{location([vm.datacenter, vm.folder])}</dd>
+        <dt className="text-slate-500">Guest host name</dt>
+        <dd>{vm.guest_hostname ?? "—"}</dd>
+        <dt className="text-slate-500">BIOS UUID</dt>
+        <dd className="font-mono">{vm.uuid ?? "—"}</dd>
+        <dt className="text-slate-500">Hardware</dt>
+        <dd>{vm.version ?? "—"}</dd>
+        <dt className="text-slate-500">Tools</dt>
+        <dd>{vm.tools_status ?? "—"}</dd>
+        <dt className="text-slate-500">Storage used</dt>
+        <dd>
+          {formatCapacity(vm.used_bytes)} of {formatCapacity(vm.provisioned_bytes)}
+        </dd>
+      </dl>
+      <table aria-label={`NICs of ${vm.name}`}>
+        <tbody>
+          {vm.nics.map((n) => (
+            <tr key={n.label} className="border-t">
+              <td className="py-1 pr-2">{n.label}</td>
+              <td className="pr-2 font-mono text-slate-500">{n.mac}</td>
+              <td className="pr-2">{n.network ?? "—"}</td>
+              <td className="pr-2">{n.connected === false ? "disconnected" : n.ip_addresses.join(", ")}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <table aria-label={`Disks of ${vm.name}`}>
+        <tbody>
+          {vm.disks.map((d) => (
+            <tr key={d.label} className="border-t">
+              <td className="py-1 pr-2">{d.label}</td>
+              <td className="pr-2">{formatCapacity(d.size_bytes)}</td>
+              <td className="pr-2">{d.datastore}</td>
+              <td className="pr-2 text-slate-500">{d.thin ? "thin" : d.thin === false ? "thick" : ""}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Vms({ deviceId, params, setParam }: { deviceId: string; params: URLSearchParams; setParam: (k: string, v: string) => void }) {
+  const [text, setText] = useState(params.get("q") ?? "");
+  const [open, setOpen] = useState<number | null>(null);
+  const [page, setPage] = useState(0);
+  const filters = {
+    device_id: deviceId || undefined,
+    host: params.get("host") || undefined,
+    cluster: params.get("cluster") || undefined,
+    datastore: params.get("datastore") || undefined,
+    network: params.get("network") || undefined,
+    power_state: params.get("power") || undefined,
+    templates: params.get("templates") || undefined,
+    q: params.get("q") || undefined,
+  };
+  const vms = useQuery({
+    queryKey: ["compute", "vms", filters, page],
+    queryFn: () => api.computeVms(filters, VM_PAGE, page * VM_PAGE),
+  });
+  const total = vms.data?.total ?? 0;
+  const scoped = (["host", "cluster", "datastore", "network"] as const).filter((k) => filters[k]);
+  const set = (k: string, v: string) => {
+    setPage(0);
+    setParam(k, v);
+  };
+
+  return (
+    <div className="space-y-3">
+      <form
+        className="flex flex-wrap items-center gap-2 text-sm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          set("q", text.trim());
+        }}
+      >
+        <input
+          className="w-72 rounded border px-2 py-1"
+          placeholder="Name, guest host name, IP, MAC, UUID"
+          aria-label="Search virtual machines"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+        <button className="rounded bg-slate-800 px-3 py-1 text-white">Search</button>
+        <select
+          className="rounded border px-2 py-1"
+          aria-label="Power state"
+          value={filters.power_state ?? ""}
+          onChange={(e) => set("power", e.target.value)}
+        >
+          <option value="">any power state</option>
+          <option value="on">on</option>
+          <option value="off">off</option>
+          <option value="suspended">suspended</option>
+        </select>
+        <label className="flex items-center gap-1">
+          <input type="checkbox" checked={!!filters.templates} onChange={(e) => set("templates", e.target.checked ? "true" : "")} />
+          templates
+        </label>
+        {scoped.map((k) => (
+          <span key={k} className="rounded bg-sky-100 px-2 py-0.5 text-sky-800">
+            {k}: {filters[k]}{" "}
+            <button type="button" aria-label={`Clear ${k}`} onClick={() => set(k, "")}>
+              ×
+            </button>
+          </span>
+        ))}
+        <span className="ml-auto text-slate-500">{total} VM(s)</span>
+      </form>
+      <Table
+        label="Virtual machines"
+        head={["VM", "Power", "Host", "Guest OS", "IP addresses", "vCPU", "Memory", "Provisioned", "Manager"]}
+      >
+        {vms.data?.items.map((v) => (
+          <Fragment key={v.id}>
+            <tr className="border-t align-top">
+              <td className="py-1.5 pr-3">
+                <button
+                  className="text-left font-medium text-sky-700 hover:underline"
+                  aria-expanded={open === v.id}
+                  onClick={() => setOpen(open === v.id ? null : v.id)}
+                >
+                  {v.name}
+                </button>
+                {v.cluster && <div className="text-xs text-slate-500">{v.cluster}</div>}
+              </td>
+              <td className="pr-3">
+                <Power state={v.power_state} />
+              </td>
+              <td className="pr-3">{v.host ?? "—"}</td>
+              <td className="pr-3">{v.guest_os ?? "—"}</td>
+              <td className="pr-3 font-mono text-xs">{v.ip_addresses.join(", ") || "—"}</td>
+              <td className="pr-3">{v.cpu_count ?? "—"}</td>
+              <td className="pr-3">{formatCapacity(v.memory_bytes)}</td>
+              <td className="pr-3">{formatCapacity(v.provisioned_bytes)}</td>
+              <td className="pr-3 text-xs text-slate-500">{v.manager}</td>
+            </tr>
+            {open === v.id && (
+              <tr>
+                <td colSpan={9}>
+                  <VmDetail vm={v} />
+                </td>
+              </tr>
+            )}
+          </Fragment>
+        ))}
+      </Table>
+      {total > VM_PAGE && (
+        <div className="flex items-center gap-3 text-sm">
+          <button className="rounded border px-2 py-1 disabled:opacity-40" disabled={page === 0} onClick={() => setPage(page - 1)}>
+            Previous
+          </button>
+          <span>
+            {page * VM_PAGE + 1}–{Math.min((page + 1) * VM_PAGE, total)} of {total}
+          </span>
+          <button
+            className="rounded border px-2 py-1 disabled:opacity-40"
+            disabled={(page + 1) * VM_PAGE >= total}
+            onClick={() => setPage(page + 1)}
+          >
+            Next
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// --- datastores and networks -------------------------------------------------------------
+
+function Datastores({ deviceId, links }: { deviceId: string; links: ComputeConnection[] }) {
+  const stores = useQuery({
+    queryKey: ["compute", "datastores", deviceId],
+    queryFn: () => api.computeDatastores(deviceId || undefined),
+  });
+  return (
+    <Table label="Datastores" head={["Datastore", "Type", "Capacity", "Used", "Backed by", "Storage", "Hosts", "VMs"]}>
+      {stores.data?.map((d) => {
+        const backing = links.filter((c) => c.source === d.name && c.manager_id === d.device_id);
+        return (
+          <tr key={d.id} className="border-t align-top">
+            <td className="py-1.5 pr-3 font-medium">
+              {d.name}
+              {d.accessible === false && <span className="ml-1 text-xs text-red-600">inaccessible</span>}
+            </td>
+            <td className="pr-3">{d.kind ?? "—"}</td>
+            <td className="pr-3">{formatCapacity(d.capacity_bytes)}</td>
+            <td className="w-40 pr-3">
+              <UsageBar
+                used={d.capacity_bytes != null && d.free_bytes != null ? d.capacity_bytes - d.free_bytes : null}
+                size={d.capacity_bytes}
+                limit={85}
+              />
+            </td>
+            <td className="pr-3 font-mono text-xs">
+              {d.remote_path ? `${d.remote_host}:${d.remote_path}` : d.devices.join(" ") || "—"}
+            </td>
+            <td className="pr-3">
+              {backing.map((c, i) => (
+                <div key={i}>
+                  {c.status === "matched" ? (
+                    <>
+                      <DeviceLink id={c.target_device_id} name={c.target_name} />{" "}
+                      <span className="text-xs text-slate-500">
+                        {[c.target_detail, c.target_port].filter(Boolean).join(" · ")}
+                      </span>
+                    </>
+                  ) : (
+                    <span className={`rounded px-1.5 py-0.5 text-xs ${STATUS_STYLE[c.status]}`}>{c.status}</span>
+                  )}
+                </div>
+              ))}
+            </td>
+            <td className="pr-3">{d.hosts.length}</td>
+            <td className="pr-3">
+              <Link to={`/compute?tab=vms&datastore=${encodeURIComponent(d.name)}`} className="text-sky-700 hover:underline">
+                {d.vm_count}
+              </Link>
+            </td>
+          </tr>
+        );
+      })}
+    </Table>
+  );
+}
+
+function Networks({ deviceId }: { deviceId: string }) {
+  const nets = useQuery({
+    queryKey: ["compute", "networks", deviceId],
+    queryFn: () => api.computeNetworks(deviceId || undefined),
+  });
+  return (
+    <Table label="Networks" head={["Network", "Kind", "Switch", "VLAN", "Hosts", "VMs", "Manager"]}>
+      {nets.data?.map((n) => (
+        <tr key={n.id} className="border-t">
+          <td className="py-1.5 pr-3 font-medium">{n.name}</td>
+          <td className="pr-3">{n.kind}</td>
+          <td className="pr-3">{n.switch ?? "—"}</td>
+          <td className="pr-3">{n.vlan ?? "—"}</td>
+          <td className="pr-3">{n.hosts.length}</td>
+          <td className="pr-3">
+            <Link to={`/compute?tab=vms&network=${encodeURIComponent(n.name)}`} className="text-sky-700 hover:underline">
+              {n.vm_count}
+            </Link>
+          </td>
+          <td className="pr-3 text-xs text-slate-500">{n.manager}</td>
+        </tr>
+      ))}
+    </Table>
+  );
+}
+
+// --- connections -------------------------------------------------------------------------
+
+const KIND_LABEL: Record<ConnectionKind, string> = {
+  network: "Host NIC → switch port",
+  san: "FC HBA → SAN switch port",
+  storage: "Datastore → storage array",
+};
+
+function Connections({ rows }: { rows: ComputeConnection[] }) {
+  const [kind, setKind] = useState<"" | ConnectionKind>("");
+  const [status, setStatus] = useState("");
+  const [q, setQ] = useState("");
+  const shown = rows.filter(
+    (c) => (!kind || c.kind === kind) && (!status || c.status === status) && connectionMatches(c, q),
+  );
+  const counts = countConnections(rows.filter((c) => !kind || c.kind === kind));
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-slate-500">
+        Built from what discovery stored: the hosts' own CDP/LLDP view of their NICs, the switches' neighbour tables, the
+        SAN switches' fabric logins and the storage arrays' volumes and LUN serial numbers. Discover the switches, SAN
+        switches and arrays too for the far ends to be found.
+      </p>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <select className="rounded border px-2 py-1" aria-label="Kind" value={kind} onChange={(e) => setKind(e.target.value as ConnectionKind | "")}>
+          <option value="">all connections</option>
+          {(Object.keys(KIND_LABEL) as ConnectionKind[]).map((k) => (
+            <option key={k} value={k}>
+              {KIND_LABEL[k]}
+            </option>
+          ))}
+        </select>
+        <select className="rounded border px-2 py-1" aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <option value="">any status</option>
+          <option value="matched">matched</option>
+          <option value="unmatched">unmatched</option>
+          <option value="down">down</option>
+          <option value="ambiguous">ambiguous</option>
+        </select>
+        <input
+          className="w-64 rounded border px-2 py-1"
+          placeholder="Host, port, MAC, WWPN, switch"
+          aria-label="Search connections"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
+        <span className="ml-auto text-slate-500">
+          {counts.matched} of {counts.total} matched
+          {counts.problems > 0 && <span className="ml-2 text-amber-700">{counts.problems} down or ambiguous</span>}
+        </span>
+      </div>
+      <Table label="Connections" head={["", "From", "Port", "MAC / WWPN / export", "To", "Port / volume", "", "Found by", "Status"]}>
+        {shown.map((c, i) => (
+          <tr key={i} className="border-t">
+            <td className="py-1.5 pr-3 text-xs text-slate-500">{c.kind}</td>
+            <td className="pr-3">{c.source}</td>
+            <td className="pr-3 font-mono text-xs">{c.source_port}</td>
+            <td className="pr-3 font-mono text-xs text-slate-500">{c.source_detail}</td>
+            <td className="pr-3">{c.target_name || c.target_device_id ? <DeviceLink id={c.target_device_id} name={c.target_name} /> : "—"}</td>
+            <td className="pr-3 font-mono text-xs">{c.target_port}</td>
+            <td className="pr-3 text-xs text-slate-500">{c.target_detail}</td>
+            <td className="pr-3 text-xs">
+              {viaLabel(c.via)}
+              {confirmed(c) && <span className="ml-1 text-emerald-700" title="Seen from both ends">✓✓</span>}
+            </td>
+            <td className="pr-3">
+              <span className={`rounded px-1.5 py-0.5 text-xs ${STATUS_STYLE[c.status]}`}>{c.status}</span>
+            </td>
+          </tr>
+        ))}
+      </Table>
+    </div>
+  );
+}
+
+// --- page --------------------------------------------------------------------------------
+
+export function ComputePage() {
+  const [params, setParams] = useSearchParams();
+  const tab = (params.get("tab") as Tab) || "overview";
+  const deviceId = params.get("device") ?? "";
+  const summary = useQuery({ queryKey: ["compute", "summary"], queryFn: api.computeSummary });
+  const links = useQuery({
+    queryKey: ["compute", "connections", deviceId],
+    queryFn: () => api.computeConnections({ device_id: deviceId || undefined }),
+    enabled: tab === "connections" || tab === "datastores",
+  });
+  const setParam = (key: string, value: string) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next);
+  };
+  const empty = summary.data && summary.data.managers.length === 0;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-semibold">Compute</h1>
+          <p className="text-sm text-slate-500">
+            Hypervisor hosts, virtual machines, datastores and networks as the virtualisation managers report them, and
+            how the hosts are wired to the network, the SAN and the storage arrays. Read only; refreshed at every discovery
+            of the manager.
+          </p>
+        </div>
+        {summary.data && summary.data.managers.length > 1 && (
+          <select
+            className="rounded border px-2 py-1 text-sm"
+            aria-label="Manager"
+            value={deviceId}
+            onChange={(e) => setParam("device", e.target.value)}
+          >
+            <option value="">all managers</option>
+            {summary.data.managers.map((m) => (
+              <option key={m.device_id} value={m.device_id}>
+                {m.hostname}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
+      {empty ? (
+        <p className="rounded-lg bg-white p-4 text-sm text-slate-600 shadow">
+          No virtualisation manager yet. Add the vCenter (or a standalone ESXi host) as a device of type{" "}
+          <code>hypervisor</code> with an API credential (a read-only vSphere user is enough), API platform{" "}
+          <code>vmware_vcenter</code> and port 443, then run a discovery.
+        </p>
+      ) : (
+        <>
+          <nav className="flex gap-1 border-b text-sm" aria-label="Compute views">
+            {TABS.map(([key, label]) => (
+              <button
+                key={key}
+                className={`-mb-px border-b-2 px-3 py-1.5 ${tab === key ? "border-sky-600 font-medium text-sky-700" : "border-transparent text-slate-600"}`}
+                aria-current={tab === key ? "page" : undefined}
+                onClick={() => {
+                  const next = new URLSearchParams(deviceId ? { device: deviceId } : {});
+                  next.set("tab", key);
+                  setParams(next);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+          {tab === "overview" && <Overview deviceId={deviceId} />}
+          {tab === "hosts" && <Hosts deviceId={deviceId} />}
+          {tab === "vms" && <Vms key={params.toString()} deviceId={deviceId} params={params} setParam={setParam} />}
+          {tab === "datastores" && <Datastores deviceId={deviceId} links={links.data ?? []} />}
+          {tab === "networks" && <Networks deviceId={deviceId} />}
+          {tab === "connections" && <Connections rows={links.data ?? []} />}
+        </>
+      )}
+    </div>
+  );
+}

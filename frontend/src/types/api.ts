@@ -43,6 +43,7 @@ export type DeviceType =
   | "san-switch"
   | "storage"
   | "server"
+  | "hypervisor"
   | "other";
 
 export type DeviceStatus = "unknown" | "online" | "unreachable" | "maintenance";
@@ -853,4 +854,192 @@ export interface AuditFilters {
   since?: string;
   until?: string;
   q?: string;
+}
+
+// --- compute (virtualisation managers: vCenter, Hyper-V, HPE VM Essentials) ---------------
+
+export interface ComputeOwned {
+  id: number;
+  device_id: number;
+  manager: string | null;
+  name: string;
+  ref: string | null;
+  datacenter: string | null;
+  discovered_at: string;
+}
+
+export interface ComputeCluster extends ComputeOwned {
+  host_count: number | null;
+  cpu_mhz: number | null;
+  memory_bytes: number | null;
+  ha_enabled: boolean | null;
+  drs_enabled: boolean | null;
+  vm_count: number;
+}
+
+export interface NicPeer {
+  protocol: "cdp" | "lldp";
+  system: string | null;
+  port: string | null;
+  address: string | null;
+  chassis_id: string | null;
+  platform: string | null;
+  vlan: number | null;
+}
+
+export interface HostNic {
+  name: string;
+  mac: string | null;
+  speed_mbps: number | null;
+  link_up: boolean | null;
+  switch: string | null;
+  peer: NicPeer | null;
+}
+
+export interface HostHba {
+  name: string;
+  kind: "fc" | "fcoe" | "iscsi" | "local" | string;
+  wwpn: string | null;
+  wwnn: string | null;
+  iqn: string | null;
+  model: string | null;
+  status: string | null;
+}
+
+export interface ComputeHost extends ComputeOwned {
+  cluster: string | null;
+  uuid: string | null;
+  vendor: string | null;
+  model: string | null;
+  serial_number: string | null;
+  cpu_model: string | null;
+  cpu_sockets: number | null;
+  cpu_cores: number | null;
+  cpu_threads: number | null;
+  cpu_mhz: number | null;
+  memory_bytes: number | null;
+  hypervisor: string | null;
+  version: string | null;
+  connection_state: string | null;
+  power_state: string | null;
+  maintenance: boolean;
+  management_ip: string | null;
+  vm_count: number;
+  nics: HostNic[];
+  hbas: HostHba[];
+  server_device_id: number | null;
+}
+
+export type PowerState = "on" | "off" | "suspended" | "unknown";
+
+export interface ComputeVm extends ComputeOwned {
+  uuid: string | null;
+  instance_uuid: string | null;
+  host: string | null;
+  cluster: string | null;
+  folder: string | null;
+  power_state: PowerState | null;
+  template: boolean;
+  guest_os: string | null;
+  guest_hostname: string | null;
+  ip_addresses: string[];
+  cpu_count: number | null;
+  memory_bytes: number | null;
+  provisioned_bytes: number | null;
+  used_bytes: number | null;
+  tools_status: string | null;
+  version: string | null;
+  nics: { label: string; mac: string | null; network: string | null; connected: boolean | null; ip_addresses: string[] }[];
+  disks: { label: string; size_bytes: number | null; datastore: string | null; path: string | null; thin: boolean | null }[];
+  datastores: string[];
+  networks: string[];
+}
+
+export interface ComputeVmList {
+  items: ComputeVm[];
+  total: number;
+}
+
+export interface ComputeVmFilters {
+  device_id?: string;
+  cluster?: string;
+  host?: string;
+  datastore?: string;
+  network?: string;
+  power_state?: string;
+  templates?: string;
+  q?: string;
+}
+
+export interface ComputeDatastore extends ComputeOwned {
+  kind: string | null;
+  capacity_bytes: number | null;
+  free_bytes: number | null;
+  url: string | null;
+  accessible: boolean | null;
+  remote_host: string | null;
+  remote_path: string | null;
+  devices: string[];
+  hosts: string[];
+  vm_count: number;
+}
+
+export interface ComputeNetwork extends ComputeOwned {
+  kind: string | null;
+  switch: string | null;
+  vlan: string | null;
+  hosts: string[];
+  vm_count: number;
+}
+
+export type ConnectionKind = "network" | "san" | "storage";
+export type ConnectionStatus = "matched" | "unmatched" | "ambiguous" | "down";
+
+export interface ComputeConnection {
+  kind: ConnectionKind;
+  manager_id: number;
+  source: string;
+  source_port: string | null;
+  source_detail: string | null;
+  target_device_id: number | null;
+  target_name: string | null;
+  target_port: string | null;
+  target_detail: string | null;
+  via: string[];
+  status: ConnectionStatus;
+}
+
+export interface ComputeManager {
+  device_id: number;
+  hostname: string;
+  management_ip: string;
+  platform: string | null;
+  model: string | null;
+  version: string | null;
+  status: DeviceStatus;
+  last_discovered_at: string | null;
+  last_discovery_error: string | null;
+  clusters: number;
+  hosts: number;
+  vms: number;
+  vms_on: number;
+}
+
+export interface ComputeSummary {
+  managers: ComputeManager[];
+  clusters: number;
+  hosts: number;
+  hosts_maintenance: number;
+  hosts_disconnected: number;
+  vms: number;
+  vms_on: number;
+  templates: number;
+  cpu_cores: number;
+  memory_bytes: number;
+  vm_memory_bytes: number;
+  vcpus: number;
+  datastores: number;
+  datastore_capacity_bytes: number;
+  datastore_free_bytes: number;
+  networks: number;
 }

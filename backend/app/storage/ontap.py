@@ -200,7 +200,7 @@ class OntapDriver:
         luns = await self.records(
             "/api/storage/luns",
             "name,uuid,svm.name,location.volume.name,space.size,os_type,status.state,"
-            "lun_maps.igroup.name",
+            "serial_number,lun_maps.igroup.name",
         )
         return StorageInventory(
             pools=[
@@ -249,6 +249,7 @@ class OntapDriver:
                     volume=_get(lun, "location.volume.name"),
                     size_bytes=_get(lun, "space.size"),
                     os_type=lun.get("os_type"),
+                    serial_number=lun.get("serial_number"),
                     igroups=[_get(m, "igroup.name") for m in lun.get("lun_maps") or []],
                 )
                 for lun in luns

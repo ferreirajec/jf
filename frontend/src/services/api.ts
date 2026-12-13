@@ -1,5 +1,14 @@
 import { useAuth } from "../store/auth";
 import type {
+  ComputeCluster,
+  ComputeConnection,
+  ComputeDatastore,
+  ComputeHost,
+  ComputeNetwork,
+  ComputeSummary,
+  ComputeVm,
+  ComputeVmFilters,
+  ComputeVmList,
   SanFabric,
   SanLogin,
   SanRedundancy,
@@ -125,6 +134,13 @@ async function download(path: string, filename: string, retry = true): Promise<v
   link.download = filename;
   link.click();
   URL.revokeObjectURL(url);
+}
+
+/** Query string of the parameters that are set. */
+function query(params: Record<string, string | undefined>): string {
+  const qs = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) if (value) qs.set(key, value);
+  return qs.toString();
 }
 
 function auditQuery(filters: AuditFilters): string {
@@ -267,6 +283,21 @@ export const api = {
   },
   sanZones: (q?: string) => request<SanZone[]>(`/san/zones${q ? `?q=${encodeURIComponent(q)}` : ""}`),
   sanRedundancy: () => request<SanRedundancy>("/san/redundancy"),
+  computeSummary: () => request<ComputeSummary>("/compute/summary"),
+  computeClusters: (deviceId?: string) =>
+    request<ComputeCluster[]>(`/compute/clusters${deviceId ? `?device_id=${deviceId}` : ""}`),
+  computeHosts: (params: { device_id?: string; cluster?: string; q?: string } = {}) =>
+    request<ComputeHost[]>(`/compute/hosts?${query(params)}`),
+  computeHost: (id: number) => request<ComputeHost>(`/compute/hosts/${id}`),
+  computeVms: (filters: ComputeVmFilters, limit: number, offset: number) =>
+    request<ComputeVmList>(`/compute/vms?${query({ ...filters } as Record<string, string | undefined>)}&limit=${limit}&offset=${offset}`),
+  computeVm: (id: number) => request<ComputeVm>(`/compute/vms/${id}`),
+  computeDatastores: (deviceId?: string) =>
+    request<ComputeDatastore[]>(`/compute/datastores${deviceId ? `?device_id=${deviceId}` : ""}`),
+  computeNetworks: (deviceId?: string) =>
+    request<ComputeNetwork[]>(`/compute/networks${deviceId ? `?device_id=${deviceId}` : ""}`),
+  computeConnections: (params: { device_id?: string; kind?: string; host?: string } = {}) =>
+    request<ComputeConnection[]>(`/compute/connections?${query(params)}`),
   createStorageJob: (body: StorageJobCreate) =>
     request<JobDetail>("/jobs/storage", { method: "POST", body: JSON.stringify(body) }),
 

@@ -6,9 +6,10 @@ import { StatusBadge } from "../components/StatusBadge";
 import { useDiscovery } from "../hooks/useDiscovery";
 import { hasCredential } from "../utils/format";
 import { api } from "../services/api";
+import { PLATFORM_LABEL } from "../utils/compute";
 import { HEALTH_STATUSES, type Device, type DeviceCreate, type DeviceType, type HealthStatus } from "../types/api";
 
-const DEVICE_TYPES: DeviceType[] = ["switch", "router", "firewall", "san-switch", "storage", "server", "other"];
+const DEVICE_TYPES: DeviceType[] = ["switch", "router", "firewall", "san-switch", "storage", "server", "hypervisor", "other"];
 const EMPTY: DeviceCreate = {
   hostname: "",
   management_ip: "",
@@ -57,6 +58,7 @@ export function DevicesPage() {
   const summary = useQuery({ queryKey: ["health-summary"], queryFn: api.healthSummary });
   const credentials = useQuery({ queryKey: ["credentials"], queryFn: api.listCredentials });
   const platforms = useQuery({ queryKey: ["ssh-platforms"], queryFn: api.sshPlatforms, staleTime: Infinity });
+  const apiPlatforms = useQuery({ queryKey: ["api-platforms"], queryFn: api.apiPlatforms, staleTime: Infinity });
   const snmpCredentials = credentials.data?.filter((c) => c.kind.startsWith("snmp")) ?? [];
   const sshCredentials = credentials.data?.filter((c) => c.kind === "ssh") ?? [];
   const apiCredentials = credentials.data?.filter((c) => c.kind === "api") ?? [];
@@ -143,7 +145,12 @@ export function DevicesPage() {
             <select
               className="mt-1 w-full rounded border px-2 py-1"
               value={form.device_type}
-              onChange={(e) => setForm({ ...form, device_type: e.target.value as DeviceType })}
+              onChange={(e) => {
+                const device_type = e.target.value as DeviceType;
+                // A hypervisor device is a vCenter (or ESXi) reached through its API.
+                const api_platform = device_type === "hypervisor" ? "vmware_vcenter" : form.api_platform;
+                setForm({ ...form, device_type, api_platform });
+              }}
             >
               {DEVICE_TYPES.map((t) => (
                 <option key={t}>{t}</option>
@@ -214,7 +221,7 @@ export function DevicesPage() {
             />
           </label>
           <label className="text-sm">
-            API credential <span className="text-slate-400">(storage arrays)</span>
+            API credential <span className="text-slate-400">(storage arrays, vCenter)</span>
             <select
               className="mt-1 w-full rounded border px-2 py-1"
               value={form.api_credential_id ?? ""}
@@ -236,6 +243,21 @@ export function DevicesPage() {
               value={form.api_port ?? 443}
               onChange={(e) => setForm({ ...form, api_port: Number(e.target.value) })}
             />
+          </label>
+          <label className="text-sm">
+            API platform
+            <select
+              className="mt-1 w-full rounded border px-2 py-1"
+              value={form.api_platform ?? ""}
+              onChange={(e) => setForm({ ...form, api_platform: e.target.value || null })}
+            >
+              <option value="">default (netapp_ontap)</option>
+              {apiPlatforms.data?.map((p) => (
+                <option key={p} value={p}>
+                  {PLATFORM_LABEL[p] ?? p}
+                </option>
+              ))}
+            </select>
           </label>
           <label className="flex items-center gap-2 self-end pb-1 text-sm">
             <input

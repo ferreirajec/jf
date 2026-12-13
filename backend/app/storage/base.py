@@ -55,6 +55,7 @@ class LunInfo:
     volume: str | None = None
     size_bytes: int | None = None
     os_type: str | None = None
+    serial_number: str | None = None
     igroups: list[str] = field(default_factory=list)
 
 
