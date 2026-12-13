@@ -295,3 +295,22 @@ async def test_jobs_report_vault_problems(vault, monkeypatch):
     assert credential.secrets["password"] == sshsim.SSH_PASSWORD
     with pytest.raises(RuntimeError, match="not read yet"):
         _ = Credential(name="d", kind=CredentialKind.SSH, vault_path="x").secrets
+
+
+def test_settings_from_env(monkeypatch):
+    """Values from .env are text: the example file must load as it is."""
+    from pathlib import Path
+
+    from app.core.config import Settings
+
+    example = Path(__file__).resolve().parents[2] / ".env.example"
+    for line in example.read_text().splitlines():
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            monkeypatch.setenv(key, value)
+    monkeypatch.setenv("SECRET_KEY", "x" * 40)
+    settings = Settings()
+    assert settings.vault_kv_version == 2 and not settings.vault_addr
+    monkeypatch.setenv("VAULT_KV_VERSION", "3")
+    with pytest.raises(ValueError):
+        Settings()

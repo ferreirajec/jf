@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     vault_approle_mount: str = "approle"
     vault_namespace: str | None = None  # Vault Enterprise / HCP
     vault_kv_mount: str = "secret"
-    vault_kv_version: Literal[1, 2] = 2
+    vault_kv_version: int = Field(default=2, ge=1, le=2)
     vault_verify_tls: bool = True
     vault_ca_cert: str | None = None  # path of a CA bundle for Vault's certificate
     vault_timeout_seconds: float = 10
