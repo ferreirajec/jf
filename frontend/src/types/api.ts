@@ -631,9 +631,9 @@ export interface StorageJobCreate {
 }
 
 export type AlertSeverity = "info" | "warning" | "critical";
-export type AlertCategory = "compliance" | "health" | "reachability" | "capacity" | "job" | "san";
+export type AlertCategory = "compliance" | "health" | "reachability" | "capacity" | "job" | "san" | "hci";
 export type AlertStatus = "open" | "acknowledged" | "resolved";
-export const ALERT_CATEGORIES: AlertCategory[] = ["reachability", "health", "compliance", "capacity", "san", "job"];
+export const ALERT_CATEGORIES: AlertCategory[] = ["reachability", "health", "compliance", "capacity", "san", "hci", "job"];
 
 export interface Alert {
   id: number;
@@ -1042,4 +1042,121 @@ export interface ComputeSummary {
   datastore_capacity_bytes: number;
   datastore_free_bytes: number;
   networks: number;
+}
+
+// --- HCI (HPE SimpliVity) ------------------------------------------------------------------
+
+export type HciSeverity = "error" | "warning" | "ok";
+export type HciArea = "version" | "arbiter" | "controller" | "federation" | "storage" | "hardware";
+
+export interface HciFinding {
+  severity: HciSeverity;
+  area: HciArea;
+  target: string;
+  message: string;
+  check: string;
+}
+
+export interface HciFederation {
+  device_id: number;
+  hostname: string;
+  management_ip: string;
+  version: string | null;
+  versions: string[];
+  status: DeviceStatus;
+  last_discovered_at: string | null;
+  last_discovery_error: string | null;
+  clusters: number;
+  hosts: number;
+  errors: number;
+  warnings: number;
+  checks: HciFinding[];
+}
+
+interface HciOwned {
+  id: number;
+  device_id: number;
+  federation: string | null;
+  name: string;
+  ref: string | null;
+  discovered_at: string;
+}
+
+export interface HciCluster extends HciOwned {
+  datacenter: string | null;
+  version: string | null;
+  hypervisor_type: string | null;
+  members: string[];
+  arbiter_address: string | null;
+  arbiter_configured: boolean | null;
+  arbiter_required: boolean | null;
+  arbiter_connected: boolean | null;
+  upgrade_state: string | null;
+  allocated_bytes: number | null;
+  used_bytes: number | null;
+  free_bytes: number | null;
+  stored_vm_data_bytes: number | null;
+  capacity_savings_bytes: number | null;
+  efficiency_ratio: string | null;
+  deduplication_ratio: string | null;
+  compression_ratio: string | null;
+  time_zone: string | null;
+}
+
+export interface HciDisk {
+  slot: number | string | null;
+  serial_number: string | null;
+  model: string | null;
+  firmware: string | null;
+  status: string | null;
+  health: string | null;
+  capacity_bytes: number | null;
+  life_remaining: number | null;
+  media_type: string | null;
+}
+
+export interface HciHost extends HciOwned {
+  cluster: string | null;
+  model: string | null;
+  version: string | null;
+  state: string | null;
+  upgrade_state: string | null;
+  can_rollback: boolean | null;
+  current_feature_level: number | null;
+  potential_feature_level: number | null;
+  management_ip: string | null;
+  storage_ip: string | null;
+  federation_ip: string | null;
+  virtual_controller_name: string | null;
+  hypervisor_management_system: string | null;
+  hypervisor_management_system_name: string | null;
+  compute_cluster_name: string | null;
+  allocated_bytes: number | null;
+  used_bytes: number | null;
+  free_bytes: number | null;
+  serial_number: string | null;
+  manufacturer: string | null;
+  firmware_revision: string | null;
+  hardware_status: string | null;
+  raid_status: string | null;
+  battery_status: string | null;
+  disks: HciDisk[];
+  hardware_error: string | null;
+  compute_host_id: number | null;
+  compute_host: string | null;
+}
+
+export interface HciDatastore extends HciOwned {
+  cluster: string | null;
+  size_bytes: number | null;
+  policy: string | null;
+  single_replica: boolean | null;
+  mount_directory: string | null;
+}
+
+export interface HciOverview {
+  federations: HciFederation[];
+  clusters: HciCluster[];
+  hosts: HciHost[];
+  datastores: HciDatastore[];
 }

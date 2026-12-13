@@ -7,6 +7,7 @@ import dataclasses
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.compute import hci
 from app.compute.base import ComputeInventory
 from app.compute.drivers import DRIVERS, driver_for
 from app.models import (
@@ -17,6 +18,9 @@ from app.models import (
     ComputeVm,
     Credential,
     Device,
+    HciCluster,
+    HciDatastore,
+    HciHost,
 )
 from app.plugins.base import DiscoveryResult
 
@@ -49,6 +53,20 @@ async def discover_compute(device: Device, credential: Credential) -> tuple[str,
 
 async def store_compute(db: AsyncSession, device: Device, inventory: ComputeInventory) -> None:
     for model, attr in TABLES:
+        await db.execute(delete(model).where(model.device_id == device.id))
+        for item in getattr(inventory, attr):
+            db.add(model(device_id=device.id, **dataclasses.asdict(item)))
+
+
+HCI_TABLES = (
+    (HciCluster, "clusters"),
+    (HciHost, "hosts"),
+    (HciDatastore, "datastores"),
+)
+
+
+async def store_hci(db: AsyncSession, device: Device, inventory: hci.HciInventory) -> None:
+    for model, attr in HCI_TABLES:
         await db.execute(delete(model).where(model.device_id == device.id))
         for item in getattr(inventory, attr):
             db.add(model(device_id=device.id, **dataclasses.asdict(item)))

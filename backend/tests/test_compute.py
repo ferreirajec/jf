@@ -787,7 +787,9 @@ async def test_compute_requires_login(client):
         assert r.status_code == 401
 
 
-@pytest.mark.parametrize("platform", ["vmware_vcenter", "microsoft_hyperv", "hpe_morpheus"])
+@pytest.mark.parametrize(
+    "platform", ["vmware_vcenter", "microsoft_hyperv", "hpe_morpheus", "hpe_simplivity"]
+)
 def test_platform_registered(platform):
     from app.compute.drivers import compute_platforms
     from app.storage.drivers import api_platforms

@@ -19,6 +19,7 @@ from app.models.compute import (
 from app.models.credential import Credential, CredentialKind
 from app.models.device import Device, DeviceStatus, DeviceType, has_credentials
 from app.models.discovery import DeviceNeighbor, DiscoveryRun, RunStatus
+from app.models.hci import HciCluster, HciDatastore, HciHost
 from app.models.health import HealthSensor, HealthStatus
 from app.models.inventory import FirmwareBaseline, FirmwareChange, InventoryItem
 from app.models.job import (
@@ -36,6 +37,9 @@ from app.models.topology import TopologyPosition
 from app.models.user import Role, User
 
 __all__ = [
+    "HciCluster",
+    "HciDatastore",
+    "HciHost",
     "AuditEvent",
     "ACTIVE_ALERT_STATUSES",
     "Alert",

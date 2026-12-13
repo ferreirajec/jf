@@ -28,6 +28,7 @@ class AlertCategory(enum.StrEnum):
     CAPACITY = "capacity"  # storage pool above the usage limit
     JOB = "job"  # job failed, or waiting for an approval
     SAN = "san"  # FC host or storage array logged in to a single fabric
+    HCI = "hci"  # SimpliVity: version, Arbiter, virtual controller, federation or storage
 
 
 class AlertStatus(enum.StrEnum):

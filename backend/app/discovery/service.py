@@ -12,7 +12,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.compute.base import ComputeError
-from app.compute.service import discover_compute, is_compute, store_compute
+from app.compute.service import discover_compute, is_compute, store_compute, store_hci
 from app.core.config import get_settings
 from app.discovery.hostkeys import HostKey
 from app.discovery.snmp import SnmpAuth, SnmpClient, SnmpError, SnmpV2c, SnmpV3
@@ -293,6 +293,8 @@ async def _store(
         await store_san(db, device, result.san)
     if result.compute is not None:
         await store_compute(db, device, result.compute)
+    if result.hci is not None:
+        await store_hci(db, device, result.hci)
     # A partial success keeps the failed method's error visible on the run.
     partial = "; ".join(errors) or None
     device.last_discovery_error = partial

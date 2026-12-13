@@ -4,17 +4,33 @@ import { Link, useSearchParams } from "react-router-dom";
 import { StatusBadge } from "../components/StatusBadge";
 import { UsageBar } from "../components/UsageBar";
 import { api } from "../services/api";
-import type { ComputeConnection, ComputeHost, ComputeVm, ConnectionKind, PowerState } from "../types/api";
+import type {
+  ComputeConnection,
+  ComputeHost,
+  ComputeVm,
+  ConnectionKind,
+  HciFinding,
+  HciHost,
+  HciOverview,
+  HciSeverity,
+  PowerState,
+} from "../types/api";
 import {
+  CHECK_STYLE,
+  HCI_AREAS,
   POWER_STYLE,
   PLATFORM_LABEL,
   STATUS_STYLE,
+  areaStatus,
+  badDisks,
   confirmed,
   connectionMatches,
   countConnections,
+  featureLevel,
   formatMhz,
   formatSpeed,
   location,
+  ovcHealthy,
   peerLabel,
   viaLabel,
 } from "../utils/compute";
@@ -28,6 +44,7 @@ const TABS = [
   ["datastores", "Datastores"],
   ["networks", "Networks"],
   ["connections", "Connections"],
+  ["hci", "HCI (SimpliVity)"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 const VM_PAGE = 100;
@@ -662,13 +679,295 @@ function Connections({ rows }: { rows: ComputeConnection[] }) {
   );
 }
 
+// --- HCI (HPE SimpliVity) -----------------------------------------------------------------
+
+function Check({ severity, children }: { severity: HciSeverity | null; children?: ReactNode }) {
+  if (severity == null) return <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-500">—</span>;
+  return <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${CHECK_STYLE[severity]}`}>{children ?? severity}</span>;
+}
+
+function Arbiter({ c }: { c: HciOverview["clusters"][number] }) {
+  const configured = c.arbiter_configured ?? !!c.arbiter_address;
+  if (!configured) {
+    const nodes = c.members.length;
+    const required = c.arbiter_required ?? nodes === 2;
+    return required ? <Check severity="error">not configured</Check> : <span className="text-slate-500">not needed</span>;
+  }
+  return (
+    <span>
+      {c.arbiter_address}{" "}
+      {c.arbiter_connected === false ? (
+        <Check severity="error">disconnected</Check>
+      ) : c.arbiter_connected ? (
+        <Check severity="ok">connected</Check>
+      ) : null}
+    </span>
+  );
+}
+
+function NodeVersion({ h, clusterVersion }: { h: HciHost; clusterVersion: string | null }) {
+  const level = featureLevel(h);
+  const state = (h.upgrade_state ?? "").toLowerCase();
+  return (
+    <div>
+      <span className={clusterVersion && h.version && h.version !== clusterVersion ? "font-medium text-amber-700" : ""}>
+        {h.version ?? "—"}
+      </span>
+      {state.includes("fail") && (
+        <div>
+          <Check severity="error">upgrade {h.upgrade_state}</Check>
+        </div>
+      )}
+      {(level || h.can_rollback) && (
+        <div className="text-xs text-amber-700">not committed{level ? ` (feature level ${level})` : ""}</div>
+      )}
+    </div>
+  );
+}
+
+function NodeHardware({ h }: { h: HciHost }) {
+  if (h.hardware_error) return <span className="text-xs text-amber-700">not read: {h.hardware_error}</span>;
+  const bad = badDisks(h.disks);
+  const parts: [string, string | null][] = [
+    ["node", h.hardware_status],
+    ["RAID", h.raid_status],
+    ["battery", h.battery_status],
+  ];
+  return (
+    <div className="space-y-0.5 text-xs">
+      <div className="flex flex-wrap gap-1">
+        {parts
+          .filter(([, v]) => v)
+          .map(([label, v]) => (
+            <span key={label} className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-700">
+              {label} {v}
+            </span>
+          ))}
+      </div>
+      <div className="text-slate-600">{h.disks.length} disk(s)</div>
+      {bad.map((d) => (
+        <div key={`${d.slot}-${d.serial_number}`} className="text-red-700">
+          slot {d.slot} {d.serial_number}: {d.health ?? d.status}
+          {d.life_remaining != null && `, ${d.life_remaining}% life left`}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function FederationCard({ f, showOk }: { f: HciOverview["federations"][number]; showOk: boolean }) {
+  const areas = areaStatus(f.checks);
+  const rows: HciFinding[] = showOk ? f.checks : f.checks.filter((c) => c.severity !== "ok");
+  return (
+    <section className="space-y-3 rounded-lg bg-white p-4 shadow" aria-label={`Federation ${f.hostname}`}>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <div className="font-medium">
+            Federation via <DeviceLink id={f.device_id} name={f.hostname} />{" "}
+            <span className="text-xs text-slate-500">{f.management_ip}</span>
+          </div>
+          <div className="text-xs text-slate-500">
+            {f.clusters} cluster(s) · {f.hosts} node(s) · OmniStack {f.versions.join(", ") || "—"} · discovered{" "}
+            {formatDate(f.last_discovered_at)}
+          </div>
+          {f.last_discovery_error && <div className="text-xs text-red-700">{f.last_discovery_error}</div>}
+        </div>
+        <div className="flex items-center gap-2">
+          <StatusBadge status={f.status} />
+          <Check severity={f.errors ? "error" : f.warnings ? "warning" : "ok"}>
+            {f.errors} error(s) · {f.warnings} warning(s)
+          </Check>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-6">
+        {HCI_AREAS.map(([area, label]) => (
+          <div key={area} className="rounded border p-2 text-sm">
+            <div className="text-xs text-slate-500">{label}</div>
+            <Check severity={areas[area]} />
+          </div>
+        ))}
+      </div>
+      {rows.length > 0 ? (
+        <table className="w-full text-left text-sm" aria-label="Checks">
+          <thead className="text-xs uppercase tracking-wide text-slate-500">
+            <tr>
+              <Th>Result</Th>
+              <Th>Check</Th>
+              <Th>Target</Th>
+              <Th>Finding</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((c, i) => (
+              <tr key={`${c.check}-${i}`} className="border-t align-top">
+                <td className="py-1.5 pr-3">
+                  <Check severity={c.severity} />
+                </td>
+                <td className="pr-3">{HCI_AREAS.find(([a]) => a === c.area)?.[1] ?? c.area}</td>
+                <td className="pr-3">{c.target}</td>
+                <td className="pr-3">{c.message}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p className="text-sm text-emerald-700">Every check passed.</p>
+      )}
+    </section>
+  );
+}
+
+function Hci() {
+  const overview = useQuery({ queryKey: ["compute", "hci"], queryFn: () => api.hciOverview() });
+  const [federation, setFederation] = useState("");
+  const [showOk, setShowOk] = useState(false);
+  const o = overview.data;
+  if (!o) return null;
+  if (o.federations.length === 0) {
+    return (
+      <p className="rounded-lg bg-white p-4 text-sm text-slate-600 shadow">
+        No SimpliVity federation yet. Add any OmniStack Virtual Controller (OVC) as a device of type{" "}
+        <code>hypervisor</code> with an API credential the OVC accepts, API platform <code>hpe_simplivity</code> and
+        port 443, then run a discovery: one OVC answers for the whole federation.
+      </p>
+    );
+  }
+  const mine = <T extends { device_id: number }>(rows: T[]) =>
+    federation ? rows.filter((r) => String(r.device_id) === federation) : rows;
+  const versionOf = Object.fromEntries(o.clusters.map((c) => [`${c.device_id}:${c.name}`, c.version]));
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-4 text-sm">
+        {o.federations.length > 1 && (
+          <select
+            className="rounded border px-2 py-1"
+            aria-label="Federation"
+            value={federation}
+            onChange={(e) => setFederation(e.target.value)}
+          >
+            <option value="">all federations</option>
+            {o.federations.map((f) => (
+              <option key={f.device_id} value={f.device_id}>
+                {f.hostname}
+              </option>
+            ))}
+          </select>
+        )}
+        <label className="flex items-center gap-1.5">
+          <input type="checkbox" checked={showOk} onChange={(e) => setShowOk(e.target.checked)} />
+          show passed checks
+        </label>
+      </div>
+      {mine(o.federations).map((f) => (
+        <FederationCard key={f.device_id} f={f} showOk={showOk} />
+      ))}
+
+      <Table
+        label="OmniStack clusters"
+        head={["Cluster", "OmniStack", "Nodes", "Arbiter", "Physical capacity", "Efficiency", "Hypervisor"]}
+      >
+        {mine(o.clusters).map((c) => (
+          <tr key={c.id} className="border-t align-top">
+            <td className="py-1.5 pr-3">
+              <div className="font-medium">{c.name}</div>
+              <div className="text-xs text-slate-500">{location([c.federation, c.datacenter])}</div>
+            </td>
+            <td className="pr-3">
+              {c.version ?? "—"}
+              {(c.upgrade_state ?? "").toLowerCase().includes("fail") && (
+                <div>
+                  <Check severity="error">upgrade {c.upgrade_state}</Check>
+                </div>
+              )}
+            </td>
+            <td className="pr-3 text-xs">{c.members.join(", ") || "—"}</td>
+            <td className="pr-3">
+              <Arbiter c={c} />
+            </td>
+            <td className="min-w-48 pr-3">
+              <UsageBar used={c.used_bytes} size={c.allocated_bytes} limit={90} />
+              <div className="text-xs text-slate-500">
+                {formatCapacity(c.used_bytes)} of {formatCapacity(c.allocated_bytes)}
+              </div>
+            </td>
+            <td className="pr-3 text-xs">
+              {c.efficiency_ratio ?? "—"}
+              {(c.deduplication_ratio || c.compression_ratio) && (
+                <div className="text-slate-500">
+                  dedup {c.deduplication_ratio ?? "—"} · compression {c.compression_ratio ?? "—"}
+                </div>
+              )}
+            </td>
+            <td className="pr-3 text-xs">{c.hypervisor_type ?? "—"}</td>
+          </tr>
+        ))}
+      </Table>
+
+      <Table
+        label="SimpliVity nodes"
+        head={["Node", "Cluster", "OmniStack", "Virtual controller", "Hardware", "Hypervisor host"]}
+      >
+        {mine(o.hosts).map((h) => (
+          <tr key={h.id} className="border-t align-top">
+            <td className="py-1.5 pr-3">
+              <div className="font-medium">{h.name}</div>
+              <div className="text-xs text-slate-500">
+                {[h.model, h.serial_number && `S/N ${h.serial_number}`].filter(Boolean).join(" · ")}
+              </div>
+              <div className="text-xs text-slate-500">
+                mgmt {h.management_ip ?? "—"} · storage {h.storage_ip ?? "—"} · federation {h.federation_ip ?? "—"}
+              </div>
+            </td>
+            <td className="pr-3">{h.cluster ?? "—"}</td>
+            <td className="pr-3">
+              <NodeVersion h={h} clusterVersion={versionOf[`${h.device_id}:${h.cluster}`] ?? null} />
+            </td>
+            <td className="pr-3">
+              <div className="text-xs">{h.virtual_controller_name ?? "—"}</div>
+              <Check severity={h.state == null ? null : ovcHealthy(h) ? "ok" : "error"}>{h.state}</Check>
+            </td>
+            <td className="pr-3">
+              <NodeHardware h={h} />
+            </td>
+            <td className="pr-3 text-xs">
+              {h.compute_host ?? <span className="text-slate-500">not inventoried</span>}
+              {h.hypervisor_management_system_name && (
+                <div className="text-slate-500">managed by {h.hypervisor_management_system_name}</div>
+              )}
+            </td>
+          </tr>
+        ))}
+      </Table>
+
+      <Table label="SimpliVity datastores" head={["Datastore", "Cluster", "Size", "Backup policy", "Replicas"]}>
+        {mine(o.datastores).map((d) => (
+          <tr key={d.id} className="border-t align-top">
+            <td className="py-1.5 pr-3">
+              {d.name}
+              {d.mount_directory && <div className="text-xs text-slate-500">{d.mount_directory}</div>}
+            </td>
+            <td className="pr-3">{d.cluster ?? "—"}</td>
+            <td className="pr-3">{formatCapacity(d.size_bytes)}</td>
+            <td className="pr-3">{d.policy ?? "—"}</td>
+            <td className="pr-3">
+              {d.single_replica ? <Check severity="warning">single replica</Check> : <Check severity="ok">HA</Check>}
+            </td>
+          </tr>
+        ))}
+      </Table>
+    </div>
+  );
+}
+
 // --- page --------------------------------------------------------------------------------
 
 export function ComputePage() {
   const [params, setParams] = useSearchParams();
-  const tab = (params.get("tab") as Tab) || "overview";
   const deviceId = params.get("device") ?? "";
   const summary = useQuery({ queryKey: ["compute", "summary"], queryFn: api.computeSummary });
+  const hci = useQuery({ queryKey: ["compute", "hci"], queryFn: () => api.hciOverview() });
+  const hciOnly = !!summary.data && summary.data.managers.length === 0 && (hci.data?.federations.length ?? 0) > 0;
+  const tab = (params.get("tab") as Tab) || (hciOnly ? "hci" : "overview");
   const links = useQuery({
     queryKey: ["compute", "connections", deviceId],
     queryFn: () => api.computeConnections({ device_id: deviceId || undefined }),
@@ -680,7 +979,7 @@ export function ComputePage() {
     else next.delete(key);
     setParams(next);
   };
-  const empty = summary.data && summary.data.managers.length === 0;
+  const empty = summary.data && hci.data && summary.data.managers.length === 0 && hci.data.federations.length === 0;
 
   return (
     <div className="space-y-4">
@@ -688,12 +987,12 @@ export function ComputePage() {
         <div>
           <h1 className="text-xl font-semibold">Compute</h1>
           <p className="text-sm text-slate-500">
-            Hypervisor hosts, virtual machines, datastores and networks as the virtualisation managers report them, and
-            how the hosts are wired to the network, the SAN and the storage arrays. Read only; refreshed at every discovery
-            of the manager.
+            Hypervisor hosts, virtual machines, datastores and networks as the virtualisation managers report them, how
+            the hosts are wired to the network, the SAN and the storage arrays, and the health of HPE SimpliVity
+            federations. Read only; refreshed at every discovery of the manager.
           </p>
         </div>
-        {summary.data && summary.data.managers.length > 1 && (
+        {tab !== "hci" && summary.data && summary.data.managers.length > 1 && (
           <select
             className="rounded border px-2 py-1 text-sm"
             aria-label="Manager"
@@ -716,7 +1015,9 @@ export function ComputePage() {
           <code>hypervisor</code> with an API credential (a read-only vSphere user is enough), API platform{" "}
           <code>vmware_vcenter</code> and port 443; or a Hyper-V host or failover cluster node with API platform{" "}
           <code>microsoft_hyperv</code> and port 5986 (WinRM over HTTPS); or the HPE Morpheus VM Essentials
-          manager with API platform <code>hpe_morpheus</code> and port 443. Then run a discovery.
+          manager with API platform <code>hpe_morpheus</code> and port 443. For an HPE SimpliVity federation, add
+          any OmniStack Virtual Controller with API platform <code>hpe_simplivity</code> and port 443. Then run a
+          discovery.
         </p>
       ) : (
         <>
@@ -742,6 +1043,7 @@ export function ComputePage() {
           {tab === "datastores" && <Datastores deviceId={deviceId} links={links.data ?? []} />}
           {tab === "networks" && <Networks deviceId={deviceId} />}
           {tab === "connections" && <Connections rows={links.data ?? []} />}
+          {tab === "hci" && <Hci />}
         </>
       )}
     </div>

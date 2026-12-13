@@ -8,8 +8,9 @@ from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import Select, String, cast, func, or_, select
 
 from app.api.deps import CurrentUser, DbSession
-from app.compute import connections
-from app.compute.drivers import compute_platforms
+from app.compute import connections, hci
+from app.compute.drivers import HCI_PLATFORMS, compute_platforms
+from app.core.config import get_settings
 from app.models import (
     ComputeCluster,
     ComputeDatastore,
@@ -17,12 +18,21 @@ from app.models import (
     ComputeNetwork,
     ComputeVm,
     Device,
+    HciCluster,
+    HciDatastore,
+    HciHost,
 )
 from app.schemas.compute import (
     ClusterOut,
     ComputeSummary,
     ConnectionOut,
     DatastoreOut,
+    HciClusterOut,
+    HciDatastoreOut,
+    HciFederation,
+    HciFinding,
+    HciHostOut,
+    HciOverview,
     HostOut,
     ManagerSummary,
     NetworkOut,
@@ -66,7 +76,7 @@ async def summary(db: DbSession, _: CurrentUser) -> ComputeSummary:
     devices = list(
         await db.scalars(
             select(Device)
-            .where(Device.api_platform.in_(compute_platforms()))
+            .where(Device.api_platform.in_(set(compute_platforms()) - HCI_PLATFORMS))
             .order_by(Device.hostname)
         )
     )
@@ -325,3 +335,104 @@ async def list_connections(
     if host:
         rows = [c for c in rows if c.source == host]
     return [ConnectionOut.model_validate(c) for c in rows]
+
+
+def _short(name: str | None) -> str:
+    return (name or "").lower().split(".")[0]
+
+
+@router.get("/hci", response_model=HciOverview)
+async def hci_overview(db: DbSession, _: CurrentUser, device_id: int | None = None) -> HciOverview:
+    """HPE SimpliVity federations: clusters, nodes, datastores and the checks on them
+    (versions, Arbiter, virtual controllers, federation, storage and hardware)."""
+    devices = list(
+        await db.scalars(
+            select(Device).where(Device.api_platform.in_(HCI_PLATFORMS)).order_by(Device.hostname)
+        )
+    )
+    if device_id is not None:
+        devices = [d for d in devices if d.id == device_id]
+    ids = [d.id for d in devices]
+    clusters = list(
+        await db.scalars(
+            select(HciCluster).where(HciCluster.device_id.in_(ids)).order_by(HciCluster.name)
+        )
+    )
+    hosts = list(
+        await db.scalars(select(HciHost).where(HciHost.device_id.in_(ids)).order_by(HciHost.name))
+    )
+    stores = list(
+        await db.scalars(
+            select(HciDatastore).where(HciDatastore.device_id.in_(ids)).order_by(HciDatastore.name)
+        )
+    )
+    # The same nodes as hypervisor hosts of a virtualisation manager (HPE VM Essentials,
+    # vCenter, Hyper-V): by name, short name or management address.
+    compute = list(await db.scalars(select(ComputeHost)))
+    by_name = {c.name.lower(): c for c in compute}
+    by_short = {_short(c.name): c for c in compute}
+    by_ip = {c.management_ip: c for c in compute if c.management_ip}
+    names = {d.id: d.hostname for d in devices}
+    settings = get_settings()
+    warn = settings.storage_max_pool_usage_percent
+    crit = settings.alert_pool_critical_percent
+
+    federations = []
+    for d in devices:
+        mine = [h for h in hosts if h.device_id == d.id]
+        findings = hci.checks(
+            [c for c in clusters if c.device_id == d.id],
+            mine,
+            [s for s in stores if s.device_id == d.id],
+            warn,
+            crit,
+        )
+        federations.append(
+            HciFederation(
+                device_id=d.id,
+                hostname=d.hostname,
+                management_ip=d.management_ip,
+                version=d.firmware_version,
+                versions=sorted({h.version for h in mine if h.version}, key=hci.version_key),
+                status=d.status,
+                last_discovered_at=d.last_discovered_at,
+                last_discovery_error=d.last_discovery_error,
+                clusters=sum(1 for c in clusters if c.device_id == d.id),
+                hosts=len(mine),
+                errors=sum(f.severity == "error" for f in findings),
+                warnings=sum(f.severity == "warning" for f in findings),
+                checks=[HciFinding(**f.__dict__) for f in findings],
+            )
+        )
+
+    def host_out(h: HciHost) -> HciHostOut:
+        match = (
+            by_name.get(h.name.lower())
+            or by_short.get(_short(h.name))
+            or by_ip.get(h.management_ip or "")
+            or by_ip.get(h.name)
+        )
+        return HciHostOut.model_validate(h).model_copy(
+            update={
+                "federation": names.get(h.device_id),
+                "compute_host_id": match.id if match else None,
+                "compute_host": match.name if match else None,
+            }
+        )
+
+    return HciOverview(
+        federations=federations,
+        clusters=[
+            HciClusterOut.model_validate(c).model_copy(
+                update={"federation": names.get(c.device_id)}
+            )
+            for c in clusters
+        ],
+        hosts=[host_out(h) for h in hosts],
+        datastores=[
+            HciDatastoreOut.model_validate(s).model_copy(
+                update={"federation": names.get(s.device_id)}
+            )
+            for s in stores
+        ],
+    )

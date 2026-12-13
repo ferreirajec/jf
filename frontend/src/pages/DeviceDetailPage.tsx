@@ -14,6 +14,7 @@ import { DeviceAlerts } from "../components/DeviceAlerts";
 import { ComputeSection } from "../components/ComputeSection";
 import { SanSection } from "../components/SanSection";
 import { StorageSection } from "../components/StorageSection";
+import { HciSection } from "../components/HciSection";
 import { isComputePlatform, PLATFORM_LABEL } from "../utils/compute";
 import { credentialSummary, formatDate, formatUptime, hasCredential } from "../utils/format";
 import { canEditDevices } from "../utils/roles";
@@ -261,7 +262,9 @@ export function DeviceDetailPage() {
 
       <HealthSection deviceId={id} />
 
-      {isComputePlatform(d.api_platform) || d.device_type === "hypervisor" ? (
+      {d.api_platform === "hpe_simplivity" ? (
+        <HciSection deviceId={id} />
+      ) : isComputePlatform(d.api_platform) || d.device_type === "hypervisor" ? (
         <ComputeSection deviceId={id} />
       ) : (
         (d.api_credential_id != null || d.device_type === "storage") && <StorageSection deviceId={id} />
