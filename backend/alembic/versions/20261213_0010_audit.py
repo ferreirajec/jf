@@ -21,9 +21,7 @@ def upgrade() -> None:
     op.create_table(
         "audit_events",
         sa.Column("id", sa.Integer(), primary_key=True),
-        sa.Column(
-            "at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
-        ),
+        sa.Column("at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column(
             "user_id",
             sa.Integer(),
@@ -49,7 +47,9 @@ def upgrade() -> None:
         op.create_index(f"ix_audit_events_{column}", "audit_events", [column])
     with op.batch_alter_table("devices") as batch:
         batch.add_column(sa.Column("ssh_host_key", sa.Text(), nullable=True))
-        batch.add_column(sa.Column("ssh_host_key_seen_at", sa.DateTime(timezone=True), nullable=True))
+        batch.add_column(
+            sa.Column("ssh_host_key_seen_at", sa.DateTime(timezone=True), nullable=True)
+        )
 
 
 def downgrade() -> None:
