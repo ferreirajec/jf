@@ -19,7 +19,12 @@ export function credentialSummary(c: {
   auth_protocol: string | null;
   priv_protocol: string | null;
   secret_fields?: string[];
+  secret_source?: "database" | "vault";
 }): string {
+  if (c.secret_source === "vault") {
+    const kind = { "snmp-v2c": "SNMP v2c", "snmp-v3": "SNMP v3", ssh: "SSH", api: "API" }[c.kind] ?? c.kind;
+    return `${kind}${c.username ? ` ${c.username}` : ""} · Vault`;
+  }
   if (c.kind === "snmp-v2c") return "SNMP v2c";
   if (c.kind === "api") return `API ${c.username ?? ""}`.trim();
   if (c.kind === "ssh") {

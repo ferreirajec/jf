@@ -54,6 +54,7 @@ from app.models import (
     User,
 )
 from app.models.job import ACTIVE_JOB_STATUSES
+from app.vault.credentials import unusable
 
 logger = structlog.get_logger("dcm.jobs")
 
@@ -522,10 +523,11 @@ async def _run_upgrade_target(factory: SessionFactory, job_id: int, target_id: i
         )
         target.status = TargetStatus.RUNNING
         target.started_at = utcnow()
-        if device is None or credential is None:
+        problem = await unusable(device, credential, "SSH")
+        if problem:
             target.status = TargetStatus.FAILED
             target.finished_at = utcnow()
-            target.message = "the device was deleted" if device is None else "no SSH credential"
+            target.message = problem
             await db.commit()
             return target.status
         previous_status = device.status

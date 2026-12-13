@@ -212,3 +212,32 @@ def ontap_sim(ontap_server, monkeypatch):
     ontap_server.state.reset()
     yield ontap_server
     ontap_server.state.reset()
+
+
+# --- Vault simulator -----------------------------------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def vault_server():
+    from tests import vaultsim
+
+    running = vaultsim.start()
+    yield running
+    running.stop()
+
+
+@pytest.fixture
+def vault(vault_server, monkeypatch):
+    """A Vault (KV v2 at secret/, v1 at kv1/) that DCM uses with a token, reset per test."""
+    from app.core.config import get_settings
+    from app.vault import client
+    from tests import vaultsim
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "vault_addr", vault_server.url)
+    monkeypatch.setattr(settings, "vault_auth_method", "token")
+    monkeypatch.setattr(settings, "vault_token", vaultsim.ROOT_TOKEN)
+    vault_server.state.reset()
+    client.reset()
+    yield vault_server.state
+    client.reset()

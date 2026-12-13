@@ -21,6 +21,8 @@ import type {
   ComplianceStatus,
   Credential,
   CredentialCreate,
+  VaultCheck,
+  VaultStatus,
   Device,
   DeviceCreate,
   DeviceFirmware,
@@ -168,6 +170,8 @@ export const api = {
   resetTopologyPositions: () => request<void>("/topology/positions", { method: "DELETE" }),
 
   listCredentials: () => request<Credential[]>("/credentials"),
+  vaultStatus: () => request<VaultStatus>("/vault/status"),
+  vaultCheck: (id: number) => request<VaultCheck>(`/credentials/${id}/vault-check`, { method: "POST" }),
   createCredential: (body: CredentialCreate) =>
     request<Credential>("/credentials", { method: "POST", body: JSON.stringify(body) }),
   deleteCredential: (id: number) => request<void>(`/credentials/${id}`, { method: "DELETE" }),

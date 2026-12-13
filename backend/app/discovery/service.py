@@ -36,6 +36,8 @@ from app.plugins.snmp_generic import SYS_DESCR, SYS_OBJECT_ID, text
 from app.san.service import store_san
 from app.storage.base import StorageError
 from app.storage.service import discover_api, store_storage
+from app.vault.client import VaultError
+from app.vault.credentials import resolve
 
 logger = structlog.get_logger("dcm.discovery")
 
@@ -45,7 +47,7 @@ def snmp_auth(credential: Credential) -> SnmpAuth:
     if credential.kind == CredentialKind.SNMP_V2C:
         return SnmpV2c(community=secrets["community"])
     return SnmpV3(
-        username=credential.username or "",
+        username=secrets.get("username") or credential.username or "",
         auth_protocol=credential.auth_protocol,  # type: ignore[arg-type]
         auth_password=secrets.get("auth_password"),
         priv_protocol=credential.priv_protocol,  # type: ignore[arg-type]
@@ -57,7 +59,7 @@ def snmp_auth(credential: Credential) -> SnmpAuth:
 def ssh_auth(credential: Credential) -> SshAuth:
     secrets = credential.secrets
     return SshAuth(
-        username=credential.username or "",
+        username=secrets.get("username") or credential.username or "",
         password=secrets.get("password"),
         private_key=secrets.get("private_key"),
         passphrase=secrets.get("passphrase"),
@@ -159,6 +161,7 @@ async def run_discovery(db: AsyncSession, run_id: int) -> DiscoveryRun:
             credential = await db.get(Credential, device.credential_id)
             assert credential is not None
             try:
+                await resolve(credential)
                 results.append(
                     await asyncio.wait_for(
                         discover_with(
@@ -167,6 +170,8 @@ async def run_discovery(db: AsyncSession, run_id: int) -> DiscoveryRun:
                         timeout=120,
                     )
                 )
+            except VaultError as exc:
+                errors.append(f"SNMP: Vault: {exc}")
             except (SnmpError, TimeoutError) as exc:
                 errors.append(f"SNMP: {exc or 'discovery timed out'}")
         if device.ssh_credential_id is not None:
@@ -174,6 +179,7 @@ async def run_discovery(db: AsyncSession, run_id: int) -> DiscoveryRun:
             assert credential is not None
             host_key = HostKey(expected=device.ssh_host_key)
             try:
+                await resolve(credential)
                 results.append(
                     await asyncio.wait_for(
                         discover_ssh(
@@ -191,15 +197,20 @@ async def run_discovery(db: AsyncSession, run_id: int) -> DiscoveryRun:
                     # Trust on first use: kept once a login with it went through.
                     device.ssh_host_key = host_key.seen
                     device.ssh_host_key_seen_at = datetime.now(UTC)
+            except VaultError as exc:
+                errors.append(f"SSH: Vault: {exc}")
             except (SshError, TimeoutError) as exc:
                 errors.append(f"SSH: {exc or 'discovery timed out'}")
         if device.api_credential_id is not None:
             credential = await db.get(Credential, device.api_credential_id)
             assert credential is not None
             try:
+                await resolve(credential)
                 results.append(
                     await asyncio.wait_for(discover_api(device, credential), timeout=180)
                 )
+            except VaultError as exc:
+                errors.append(f"API: Vault: {exc}")
             except (StorageError, TimeoutError) as exc:
                 errors.append(f"API: {exc or 'discovery timed out'}")
     except Exception as exc:  # unexpected: record it and keep the worker alive

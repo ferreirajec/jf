@@ -260,6 +260,33 @@ print(json.dumps({"device_id": s["device_id"], "operation": "create-volume", "sv
   echo "  OK"
 fi
 
+# Optional: an SSH credential whose secret is in Vault (the app must have VAULT_ADDR...).
+# Set VAULT_SSH_PATH to a KV secret with username/password for SSH_HOST:SSH_PORT.
+if [ -n "${VAULT_SSH_PATH:-}" ] && [ -n "${SSH_HOST:-}" ]; then
+  echo "SSH discovery with the secret in Vault ($VAULT_SSH_PATH):"
+  curl -fsS "$API/vault/status" -H "Authorization: Bearer $TOKEN" |
+    python3 -c 'import json,sys; s=json.load(sys.stdin); print("   vault:", s["address"], s["version"], s["auth_method"], s["error"] or "ok"); assert s["authenticated"]'
+  CRED=$(curl -fsS -X POST "$API/credentials" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    -d "{\"name\":\"vault-$HOST\",\"kind\":\"ssh\",\"vault_path\":\"$VAULT_SSH_PATH\"}" |
+    python3 -c 'import json,sys; c=json.load(sys.stdin); assert c["secret_source"] == "vault"; print(c["id"])')
+  PLATFORM=${SSH_PLATFORM:+\"$SSH_PLATFORM\"}
+  DEV=$(curl -fsS -X POST "$API/devices" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    -d "{\"hostname\":\"vault-$HOST\",\"management_ip\":\"$SSH_HOST\",\"ssh_port\":${SSH_PORT:-22},\"ssh_platform\":${PLATFORM:-null},\"vendor\":\"?\",\"device_type\":\"switch\",\"ssh_credential_id\":$CRED}" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  curl -fsS -X POST "$API/devices/$DEV/discover" -H "Authorization: Bearer $TOKEN" >/dev/null
+  for _ in $(seq 1 45); do
+    STATUS=$(curl -fsS "$API/devices/$DEV/discovery-runs" -H "Authorization: Bearer $TOKEN" |
+      python3 -c 'import json,sys; r=json.load(sys.stdin)[0]; print(r["status"]); r["error"] and print(r["error"], file=sys.stderr)')
+    [ "$STATUS" = success ] || [ "$STATUS" = failed ] && break
+    sleep 2
+  done
+  echo "  run: $STATUS"
+  [ "$STATUS" = success ]
+  curl -fsS -X DELETE "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN"
+  curl -fsS -X DELETE "$API/credentials/$CRED" -H "Authorization: Bearer $TOKEN"
+  echo "  OK"
+fi
+
 echo "Audit trail:"
 curl -fsS "$API/audit?target_type=devices&action=create_device&limit=5" -H "Authorization: Bearer $TOKEN" |
   python3 -c 'import json,sys; a=json.load(sys.stdin); print("  device creations recorded:", a["total"]); assert a["total"] >= 1 and a["items"][0]["username"]'

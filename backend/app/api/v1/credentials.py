@@ -3,30 +3,25 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import CurrentUser, DbSession, require_roles
+from app.core.crypto import decrypt_json
 from app.models import Credential, CredentialKind, Device
+from app.models.credential import KIND_SECRETS
 from app.models.user import Role
-from app.schemas.credential import CredentialCreate, CredentialOut, CredentialUpdate
+from app.schemas.credential import (
+    SECRET_NAMES,
+    CredentialCreate,
+    CredentialOut,
+    CredentialUpdate,
+    VaultCheckOut,
+)
+from app.vault.client import VaultError, configured
+from app.vault.credentials import secrets_from_vault
 
 router = APIRouter(prefix="/credentials", tags=["credentials"])
 
 can_manage = require_roles(Role.OPERATOR, Role.NETWORK_ENGINEER, Role.STORAGE_ENGINEER)
 
-SECRET_FIELDS = (
-    "community",
-    "auth_password",
-    "priv_password",
-    "password",
-    "private_key",
-    "passphrase",
-    "enable_secret",
-)
-# Secrets each kind may hold; anything else is dropped.
-KIND_SECRETS = {
-    CredentialKind.SNMP_V2C: {"community"},
-    CredentialKind.SNMP_V3: {"auth_password", "priv_password"},
-    CredentialKind.SSH: {"password", "private_key", "passphrase", "enable_secret"},
-    CredentialKind.API: {"password"},
-}
+PLAIN_FIELDS = ("name", "description", "username", "auth_protocol", "priv_protocol", "context_name")
 USING_COLUMNS = (Device.credential_id, Device.ssh_credential_id, Device.api_credential_id)
 
 
@@ -35,9 +30,26 @@ def _using(credential_id: int):
 
 
 def _to_out(credential: Credential, count: int) -> CredentialOut:
+    in_vault = credential.in_vault
     return CredentialOut.model_validate(credential).model_copy(
-        update={"device_count": count, "secret_fields": sorted(credential.secrets)}
+        update={
+            "device_count": count,
+            "secret_fields": [] if in_vault else sorted(credential.secrets),
+            "secret_source": "vault" if in_vault else "database",
+        }
     )
+
+
+async def _check_vault(credential: Credential) -> None:
+    """A credential in Vault is saved only if its secret can be read and is complete."""
+    if not configured():
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Vault is not configured (VAULT_ADDR)"
+        )
+    try:
+        await secrets_from_vault(credential, use_cache=False)
+    except VaultError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Vault: {exc}") from None
 
 
 async def _out(db: DbSession, credential: Credential) -> CredentialOut:
@@ -88,6 +100,9 @@ async def create_credential(db: DbSession, body: CredentialCreate) -> Credential
         context_name=body.context_name if v3 else None,
     )
     credential.secrets = {k: getattr(body, k) for k in KIND_SECRETS[body.kind] if getattr(body, k)}
+    if body.vault_path:
+        credential.vault_path, credential.vault_mount = body.vault_path, body.vault_mount
+        await _check_vault(credential)
     db.add(credential)
     await _commit(db)
     await db.refresh(credential)
@@ -105,7 +120,15 @@ async def update_credential(
 ) -> CredentialOut:
     credential = await _get_or_404(db, credential_id)
     data = body.model_dump(exclude_unset=True)
-    secrets = credential.secrets
+    if "vault_path" in data or "vault_mount" in data:
+        credential.vault_path = data.get("vault_path", credential.vault_path)
+        credential.vault_mount = data.get("vault_mount", credential.vault_mount)
+        if not credential.vault_path:
+            credential.vault_mount = None
+    if credential.in_vault:
+        return await _update_vault_credential(db, credential, data)
+    # Back from Vault, or stored in the database all along.
+    secrets = decrypt_json(credential.secret)
     for key in KIND_SECRETS[credential.kind]:
         if data.get(key):
             secrets[key] = data[key]
@@ -113,14 +136,7 @@ async def update_credential(
     for key in ("password", "private_key", "passphrase", "enable_secret"):
         if key in data and data[key] is None:
             secrets.pop(key, None)
-    for key in (
-        "name",
-        "description",
-        "username",
-        "auth_protocol",
-        "priv_protocol",
-        "context_name",
-    ):
+    for key in PLAIN_FIELDS:
         if key in data:
             setattr(credential, key, data[key])
 
@@ -146,6 +162,45 @@ async def update_credential(
     await _commit(db)
     await db.refresh(credential)
     return await _out(db, credential)
+
+
+async def _update_vault_credential(
+    db: DbSession, credential: Credential, data: dict
+) -> CredentialOut:
+    given = [k for k in SECRET_NAMES if data.get(k)]
+    if given:
+        await db.rollback()
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"the secrets come from Vault: do not send {', '.join(sorted(given))}",
+        )
+    for key in PLAIN_FIELDS:
+        if key in data:
+            setattr(credential, key, data[key])
+    credential.secrets = {}  # nothing of it stays in the database
+    try:
+        await _check_vault(credential)
+    except HTTPException:
+        await db.rollback()
+        raise
+    await _commit(db)
+    await db.refresh(credential)
+    return await _out(db, credential)
+
+
+@router.post(
+    "/{credential_id}/vault-check", response_model=VaultCheckOut, dependencies=[can_manage]
+)
+async def vault_check(db: DbSession, credential_id: int) -> VaultCheckOut:
+    """Read the credential's secret from Vault now (no cache): is it there and complete?"""
+    credential = await _get_or_404(db, credential_id)
+    if not credential.in_vault:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The credential is not in Vault")
+    try:
+        secrets = await secrets_from_vault(credential, use_cache=False)
+    except VaultError as exc:
+        return VaultCheckOut(ok=False, error=str(exc))
+    return VaultCheckOut(ok=True, fields=sorted(secrets))
 
 
 @router.delete(

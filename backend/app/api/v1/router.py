@@ -13,6 +13,7 @@ from app.api.v1 import (
     san,
     storage,
     topology,
+    vault,
 )
 
 api_router = APIRouter()
@@ -28,3 +29,4 @@ api_router.include_router(san.router)
 api_router.include_router(jobs.router)
 api_router.include_router(alerts.router)
 api_router.include_router(audit.router)
+api_router.include_router(vault.router)

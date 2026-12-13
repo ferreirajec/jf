@@ -132,6 +132,9 @@ export interface Credential {
   priv_protocol: PrivProtocol | null;
   context_name: string | null;
   secret_fields: string[];
+  secret_source: "database" | "vault";
+  vault_mount: string | null;
+  vault_path: string | null;
   device_count: number;
   created_at: string;
   updated_at: string;
@@ -152,6 +155,28 @@ export interface CredentialCreate {
   private_key?: string;
   passphrase?: string;
   enable_secret?: string;
+  vault_path?: string;
+  vault_mount?: string;
+}
+
+export interface VaultStatus {
+  configured: boolean;
+  address: string | null;
+  auth_method: string;
+  namespace: string | null;
+  kv_mount: string;
+  kv_version: number;
+  reachable: boolean;
+  sealed: boolean | null;
+  version: string | null;
+  authenticated: boolean;
+  error: string | null;
+}
+
+export interface VaultCheck {
+  ok: boolean;
+  fields: string[];
+  error: string | null;
 }
 
 export type RunStatus = "pending" | "running" | "success" | "failed";
