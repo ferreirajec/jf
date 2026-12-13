@@ -1,4 +1,4 @@
-import type { Datacenter, DcEdge, DcGroup, DcLayer, DcLink, DcNode, DcStatus } from "../types/api";
+import type { Datacenter, DcEdge, DcEdgeKind, DcGroup, DcLayer, DcLink, DcNode, DcStatus } from "../types/api";
 
 /** Top to bottom: what the diagram draws in each band. */
 export const LAYERS: [DcLayer, string][] = [
@@ -18,15 +18,33 @@ export const STATUS_COLOR: Record<DcStatus, string> = {
 
 export const EDGE_COLOR: Record<DcEdge["kind"], string> = {
   ethernet: "#64748b",
+  iscsi: "#0284c7",
   fc: "#7c3aed",
   storage: "#0d9488",
 };
 
 export const EDGE_LABEL: Record<DcEdge["kind"], string> = {
   ethernet: "Ethernet",
+  iscsi: "iSCSI (host NIC → switch)",
   fc: "Fibre Channel",
-  storage: "Datastore → array",
+  storage: "Datastore / iSCSI target → array",
 };
+
+/** The kinds of link, as the filter offers them. */
+export const EDGE_KINDS: [DcEdgeKind, string][] = [
+  ["ethernet", "Ethernet"],
+  ["iscsi", "iSCSI"],
+  ["fc", "FC"],
+  ["storage", "Storage"],
+];
+
+/** "VLAN 30", "VLANs 10, 20, 120", "VLANs 10, 20, 30, 40 +2". */
+export function vlanText(vlans: string[] | undefined, max = 4): string {
+  if (!vlans || vlans.length === 0) return "";
+  const shown = vlans.slice(0, max).join(", ");
+  const more = vlans.length > max ? ` +${vlans.length - max}` : "";
+  return `${vlans.length === 1 && !vlans[0].includes("-") && vlans[0] !== "trunk" ? "VLAN" : "VLANs"} ${shown}${more}`;
+}
 
 export const NODE_W = 210;
 export const NODE_H = 96;
@@ -167,12 +185,14 @@ export function absolute(layout: Layout, node: Pick<DcNode, "id" | "group">): { 
 
 /** "Eth1/5 ↔ ens1f0", or "3 links". */
 export function edgeLabel(e: DcEdge): string {
-  if (e.links.length === 1) return linkLabel(e.links[0]);
+  if (e.links.length === 1) return linkLabel(e.links[0], true);
   return `${e.links.length} links`;
 }
 
-export function linkLabel(l: DcLink): string {
-  return `${l.source_port ?? "?"} ↔ ${l.target_port ?? "?"}`;
+export function linkLabel(l: DcLink, withVlans = false): string {
+  const ports = `${l.source_port ?? "?"} ↔ ${l.target_port ?? "?"}`;
+  const vlans = withVlans ? vlanText(l.vlans, 3) : "";
+  return vlans ? `${ports} · ${vlans}` : ports;
 }
 
 /** The worst state of an edge's links decides how it is drawn. */
@@ -182,8 +202,13 @@ export function edgeStatus(e: DcEdge): DcLink["status"] {
   return "ok";
 }
 
-/** Only the layers asked for, without the unmanaged neighbours if so wished. */
-export function filterDatacenter(dc: Datacenter, layers: Set<DcLayer>, external: boolean): Datacenter {
+/** Only the layers and kinds of link asked for, without the unmanaged neighbours if so wished. */
+export function filterDatacenter(
+  dc: Datacenter,
+  layers: Set<DcLayer>,
+  external: boolean,
+  kinds?: Set<DcEdgeKind>,
+): Datacenter {
   const nodes = dc.nodes.filter((n) => layers.has(n.layer) && (external || n.kind !== "external"));
   const groups = dc.groups.filter((g) => layers.has(g.layer));
   const ids = new Set([...nodes.map((n) => n.id), ...groups.map((g) => g.id)]);
@@ -191,12 +216,23 @@ export function filterDatacenter(dc: Datacenter, layers: Set<DcLayer>, external:
     ...dc,
     nodes,
     groups,
-    edges: dc.edges.filter((e) => ids.has(e.source) && ids.has(e.target)),
+    edges: dc.edges.filter((e) => ids.has(e.source) && ids.has(e.target) && (!kinds || kinds.has(e.kind))),
   };
 }
 
 /** The links of a node or group, each seen from its side: [my port, other end, its port]. */
-export function linksOf(dc: Datacenter, id: string): { other: string; kind: DcEdge["kind"]; mine: string | null; theirs: string | null; detail: string | null; status: DcLink["status"] }[] {
+export interface LinkRow {
+  other: string;
+  kind: DcEdge["kind"];
+  mine: string | null;
+  theirs: string | null;
+  detail: string | null;
+  status: DcLink["status"];
+  vlans: string[];
+  roles: string[];
+}
+
+export function linksOf(dc: Datacenter, id: string): LinkRow[] {
   const label = new Map<string, string>([
     ...dc.nodes.map((n) => [n.id, n.label] as [string, string]),
     ...dc.groups.map((g) => [g.id, g.label] as [string, string]),
@@ -213,6 +249,8 @@ export function linksOf(dc: Datacenter, id: string): { other: string; kind: DcEd
           theirs: mine ? l.target_port : l.source_port,
           detail: l.detail,
           status: l.status,
+          vlans: l.vlans ?? [],
+          roles: l.roles ?? [],
         };
       }),
     );
@@ -220,4 +258,11 @@ export function linksOf(dc: Datacenter, id: string): { other: string; kind: DcEd
 
 export function groupOf(dc: Datacenter, id: string | null): DcGroup | undefined {
   return id ? dc.groups.find((g) => g.id === id) : undefined;
+}
+
+/** The VLANs an edge carries, across its links, in order. */
+export function edgeVlans(e: DcEdge): string[] {
+  const out: string[] = [];
+  for (const l of e.links) for (const v of l.vlans ?? []) if (!out.includes(v)) out.push(v);
+  return out;
 }

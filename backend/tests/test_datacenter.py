@@ -1,7 +1,15 @@
 """The data center diagram: network, compute (hosts by cluster, SimpliVity nodes), SAN and
 storage on one map, and the links between the layers."""
 
-from app.compute.base import ComputeInventory, DatastoreInfo, HostHba, HostInfo, HostNic, NicPeer
+from app.compute.base import (
+    ComputeInventory,
+    DatastoreInfo,
+    HostHba,
+    HostInfo,
+    HostNic,
+    NicPeer,
+    VmkernelInfo,
+)
 from app.compute.hci import HciCluster, HciHost, HciInventory
 from app.compute.service import store_compute, store_hci
 from app.db.session import SessionLocal
@@ -70,6 +78,9 @@ async def _scenario(client, headers, ontap_sim) -> dict:
                         mac="b4:7a:f1:00:21:01",
                         link_up=True,
                         peer=NicPeer(protocol="lldp", system="leaf-01", port="Ethernet1/5"),
+                        portgroups=["Management", "VM-120"],
+                        vlans=["10", "120"],
+                        roles=["management", "vm"],
                     ),
                     HostNic(
                         name="ens1f1",
@@ -87,6 +98,37 @@ async def _scenario(client, headers, ontap_sim) -> dict:
                 vm_count=2,
                 connection_state="connected",
                 power_state="on",
+                nics=[
+                    HostNic(
+                        name="vmnic4",
+                        mac="b4:7a:f1:00:22:04",
+                        link_up=True,
+                        peer=NicPeer(protocol="cdp", system="leaf-02", port="Ethernet1/7"),
+                        portgroups=["iSCSI-A"],
+                        vlans=["30"],
+                        roles=["iscsi"],
+                    ),
+                    HostNic(name="vmnic5", mac="b4:7a:f1:00:22:05", link_up=False),
+                ],
+                hbas=[
+                    HostHba(
+                        name="vmhba64",
+                        kind="iscsi",
+                        iqn="iqn.1998-01.com.vmware:hvm02",
+                        targets=["10.0.2.11:3260", "10.9.9.9:3260"],
+                        bound_nics=["vmk2"],
+                    )
+                ],
+                vmkernels=[
+                    VmkernelInfo(
+                        name="vmk2",
+                        ip="10.0.2.102",
+                        portgroup="iSCSI-A",
+                        vlan="30",
+                        services=["iscsi"],
+                        uplinks=["vmnic4"],
+                    )
+                ],
             ),
         ],
         datastores=[
@@ -274,6 +316,15 @@ async def test_datacenter_diagram(client, admin_headers, ontap_sim):
         ("ens1f0", "Ethernet1/5") if host_first else ("Ethernet1/5", "ens1f0")
     )
     assert lk["detail"] == "b4:7a:f1:00:21:01"
+    # what the NIC carries
+    assert (lk["vlans"], lk["roles"]) == (["10", "120"], ["management", "vm"])
+    # an iSCSI uplink: its own kind of edge, with its VLAN
+    iscsi = link("hvm02.lab.local", "leaf-02", "iscsi")
+    assert (iscsi["links"][0]["vlans"], iscsi["links"][0]["roles"]) == (["30"], ["iscsi"])
+    assert {iscsi["links"][0]["source_port"], iscsi["links"][0]["target_port"]} == {
+        "vmnic4",
+        "Ethernet1/7",
+    }
     # Seen by the switch and by the host: one link from each source, one edge.
     leaf2 = link("hvm01.lab.local", "leaf-02", "ethernet")
     assert {lk["source_port"] for lk in leaf2["links"]} | {
@@ -286,11 +337,39 @@ async def test_datacenter_diagram(client, admin_headers, ontap_sim):
     target = link("mds-a", "ontap-lab", "fc")
     assert target["links"][0]["detail"] == "fabric mds-a VSAN 10"
 
-    nfs = link(hvm01["group"], "ontap-lab", "storage")
-    lk = nfs["links"][0]
+    to_array = link(hvm01["group"], "ontap-lab", "storage")
+    lk = next(x for x in to_array["links"] if x["detail"] == "NFS")
     assert "nfs_ds01" in (lk["source_port"], lk["target_port"])
     assert "svm_nfs:vm_ds01" in (lk["source_port"], lk["target_port"])
     assert lk["detail"] == "NFS"
+    # the iSCSI sessions: the host adapter to the array's LIF (the SVM's iSCSI interface)
+    (lk,) = [x for x in to_array["links"] if x["roles"] == ["iscsi"]]
+    assert lk["detail"] == "iSCSI 10.0.2.11:3260"
+    assert {lk["source_port"], lk["target_port"]} == {
+        "hvm02.lab.local vmhba64",
+        "svm_san:iscsi_n1_a",
+    }
+
+    # The host panel: each port, what it carries and where it is plugged in.
+    hvm02 = nodes["hvm02.lab.local"]
+    ports = {p["name"]: p for p in hvm02["ports"]}
+    assert (ports["vmnic4"]["switch"], ports["vmnic4"]["switch_port"]) == ("leaf-02", "Ethernet1/7")
+    assert (ports["vmnic4"]["vlans"], ports["vmnic4"]["roles"]) == (["30"], ["iscsi"])
+    assert ports["vmnic5"]["status"] == "down" and ports["vmnic5"]["switch"] is None
+    assert ports["vmhba64"]["kind"] == "iscsi"
+    assert ports["vmhba64"]["targets"] == [
+        "10.0.2.11:3260 → ontap-lab (svm_san:iscsi_n1_a)",
+        "10.9.9.9:3260",
+    ]
+    assert hvm02["vmkernels"][0]["name"] == "vmk2"
+    assert hvm02["vmkernels"][0]["uplinks"] == ["vmnic4"]
+    assert nodes["hvm01.lab.local"]["ports"][2] | {} == {
+        **nodes["hvm01.lab.local"]["ports"][2],
+        "name": "fc0",
+        "kind": "fc",
+        "switch": "mds-a",
+        "switch_port": "fc1/3",
+    }
 
     assert dc["counts"]["vms"] == 5 and dc["counts"]["compute"] == 4
     assert dc["counts"]["links"] == sum(len(e["links"]) for e in dc["edges"])

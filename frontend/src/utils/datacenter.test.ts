@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { Datacenter, DcEdge, DcGroup, DcNode } from "../types/api";
-import { NODE_H, absolute, edgeLabel, edgeStatus, filterDatacenter, layoutDatacenter, linksOf } from "./datacenter";
+import {
+  NODE_H,
+  absolute,
+  edgeLabel,
+  edgeStatus,
+  edgeVlans,
+  filterDatacenter,
+  layoutDatacenter,
+  linksOf,
+  vlanText,
+} from "./datacenter";
 
 const node = (id: string, layer: DcNode["layer"], over: Partial<DcNode> = {}): DcNode => ({
   id,
@@ -123,5 +133,42 @@ describe("data center links", () => {
     expect(f.nodes.map((n) => n.id).sort()).toEqual(["h1", "h2", "leaf", "spine"]);
     expect(f.groups.map((g) => g.id)).toEqual(["c1", "empty"]);
     expect(f.edges.map((e) => e.kind)).toEqual(["ethernet", "ethernet"]);
+  });
+});
+
+describe("iSCSI and VLANs", () => {
+  const iscsi: DcEdge = {
+    id: "iscsi:h2|leaf",
+    source: "h2",
+    target: "leaf",
+    kind: "iscsi",
+    links: [
+      { source_port: "vmnic4", target_port: "Eth1/7", detail: null, status: "ok", vlans: ["30"], roles: ["iscsi"] },
+      { source_port: "vmnic5", target_port: "Eth1/8", detail: null, status: "ok", vlans: ["31", "30"], roles: ["iscsi"] },
+    ],
+  };
+  const withIscsi: Datacenter = { ...dc, edges: [...dc.edges, iscsi] };
+
+  it("names the VLANs", () => {
+    expect(vlanText([])).toBe("");
+    expect(vlanText(["30"])).toBe("VLAN 30");
+    expect(vlanText(["trunk"])).toBe("VLANs trunk");
+    expect(vlanText(["10", "20", "30", "40", "50", "60"])).toBe("VLANs 10, 20, 30, 40 +2");
+    expect(edgeVlans(iscsi)).toEqual(["30", "31"]);
+    expect(edgeLabel({ ...iscsi, links: [iscsi.links[0]] })).toBe("vmnic4 ↔ Eth1/7 · VLAN 30");
+  });
+
+  it("filters by kind of link", () => {
+    const all = new Set(["network", "compute", "san", "storage"] as const);
+    const only = filterDatacenter(withIscsi, new Set(all), true, new Set(["iscsi"]));
+    expect(only.edges.map((e) => e.id)).toEqual(["iscsi:h2|leaf"]);
+    expect(only.nodes.length).toBe(withIscsi.nodes.length); // the boxes stay
+    expect(filterDatacenter(withIscsi, new Set(all), true).edges.length).toBe(withIscsi.edges.length);
+  });
+
+  it("gives each link its VLANs and roles", () => {
+    const rows = linksOf(withIscsi, "h2");
+    expect(rows[0]).toMatchObject({ kind: "iscsi", mine: "vmnic4", theirs: "Eth1/7", vlans: ["30"], roles: ["iscsi"] });
+    expect(linksOf(withIscsi, "h1").every((r) => Array.isArray(r.vlans))).toBe(true);
   });
 });

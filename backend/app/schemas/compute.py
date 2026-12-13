@@ -45,6 +45,7 @@ class HostOut(_Owned):
     vm_count: int
     nics: list[dict]
     hbas: list[dict]
+    vmkernels: list[dict] = []
     server_device_id: int | None = None  # the physical server in the inventory
 
 
@@ -111,6 +112,8 @@ class ConnectionOut(BaseModel):
     target_detail: str | None
     via: list[str]
     status: str
+    vlans: list[str] = []
+    roles: list[str] = []
 
 
 class ManagerSummary(BaseModel):

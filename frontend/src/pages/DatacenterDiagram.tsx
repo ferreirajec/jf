@@ -20,19 +20,22 @@ import {
   type DcGroupFlowNode,
   type LaneFlowNode,
 } from "../topology/DcNodes";
-import type { Datacenter, DcEdge, DcLayer, Role } from "../types/api";
+import type { Datacenter, DcEdge, DcEdgeKind, DcLayer, DcNode, Role } from "../types/api";
 import {
   EDGE_COLOR,
+  EDGE_KINDS,
   EDGE_LABEL,
   LAYERS,
   STATUS_COLOR,
   edgeLabel,
   edgeStatus,
+  edgeVlans,
   filterDatacenter,
   groupOf,
   layoutDatacenter,
   linkLabel,
   linksOf,
+  vlanText,
 } from "../utils/datacenter";
 
 const nodeTypes = { dc: DcNodeCard, dcgroup: DcGroupBox, lane: LaneNode };
@@ -87,6 +90,7 @@ export function DatacenterDiagram() {
   const [site, setSite] = useState("");
   const [layers, setLayers] = useState<Set<DcLayer>>(new Set(LAYERS.map(([l]) => l)));
   const [external, setExternal] = useState(true);
+  const [kinds, setKinds] = useState<Set<DcEdgeKind>>(new Set(EDGE_KINDS.map(([k]) => k)));
   const [portLabels, setPortLabels] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [selection, setSelection] = useState<Selection>(null);
@@ -95,8 +99,8 @@ export function DatacenterDiagram() {
   const canArrange = !!me.data && ARRANGERS.includes(me.data.role);
   const query = useQuery({ queryKey: ["topology", "datacenter", site], queryFn: () => api.datacenter(site) });
   const data = useMemo(
-    () => (query.data ? filterDatacenter(query.data, layers, external) : undefined),
-    [query.data, layers, external],
+    () => (query.data ? filterDatacenter(query.data, layers, external, kinds) : undefined),
+    [query.data, layers, external, kinds],
   );
   const [nodes, setNodes, onNodesChange] = useNodesState<AnyNode>([]);
 
@@ -106,7 +110,9 @@ export function DatacenterDiagram() {
     setDirty(ignoreSaved);
     requestAnimationFrame(() => fitView({ padding: 0.08 }));
   };
-  useEffect(() => place(false), [data]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Re-placed when what is drawn changes; hiding a kind of link keeps the boxes where they are.
+  const boxes = useMemo(() => (data ? { ...data, edges: [] } : undefined), [query.data, layers, external]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => place(false), [boxes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const edges: Edge[] = useMemo(() => {
     if (!data) return [];
@@ -124,7 +130,14 @@ export function DatacenterDiagram() {
         id: e.id,
         source: flip ? e.target : e.source,
         target: flip ? e.source : e.target,
-        label: portLabels ? edgeLabel(flip ? swap(e) : e) : e.links.length > 1 ? `×${e.links.length}` : undefined,
+        label: portLabels
+          ? edgeLabel(flip ? swap(e) : e)
+          : e.kind === "iscsi"
+            ? [vlanText(edgeVlans(e), 2), e.links.length > 1 ? `×${e.links.length}` : ""].filter(Boolean).join(" ") ||
+              undefined
+            : e.links.length > 1
+              ? `×${e.links.length}`
+              : undefined,
         labelStyle: { fontSize: 10, fill: "#475569" },
         labelBgStyle: { fill: "#f8fafc" },
         zIndex: 1,
@@ -154,6 +167,13 @@ export function DatacenterDiagram() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["topology", "datacenter"] }),
   });
 
+  const toggleKind = (kind: DcEdgeKind) =>
+    setKinds((now) => {
+      const next = new Set(now);
+      if (next.has(kind)) next.delete(kind);
+      else next.add(kind);
+      return next;
+    });
   const toggle = (layer: DcLayer) =>
     setLayers((now) => {
       const next = new Set(now);
@@ -192,7 +212,22 @@ export function DatacenterDiagram() {
               {label}
             </label>
           ))}
-          <label className="flex items-center gap-1">
+          <span className="flex items-center gap-2 border-l pl-3" aria-label="Kinds of link">
+            Links
+            {EDGE_KINDS.map(([kind, label]) => (
+              <label key={kind} className="flex items-center gap-1">
+                <input
+                  type="checkbox"
+                  aria-label={`${label} links`}
+                  checked={kinds.has(kind)}
+                  onChange={() => toggleKind(kind)}
+                />
+                <span className="inline-block h-0.5 w-3" style={{ background: EDGE_COLOR[kind] }} />
+                {label}
+              </label>
+            ))}
+          </span>
+          <label className="flex items-center gap-1 border-l pl-3">
             <input type="checkbox" checked={external} onChange={(e) => setExternal(e.target.checked)} />
             Unmanaged neighbours
           </label>
@@ -279,7 +314,7 @@ export function DatacenterDiagram() {
           )}
         </div>
 
-        <aside className="w-80 shrink-0 space-y-3 overflow-y-auto rounded-lg bg-white p-4 text-sm shadow" aria-label="Details">
+        <aside className={`${selNode?.ports?.length ? "w-[26rem]" : "w-80"} shrink-0 space-y-3 overflow-y-auto rounded-lg bg-white p-4 text-sm shadow`} aria-label="Details">
           {!selection && <Legend />}
           {selNode && data && (
             <>
@@ -305,6 +340,8 @@ export function DatacenterDiagram() {
                   Open in Compute →
                 </Link>
               )}
+              {!!selNode.ports?.length && <Ports node={selNode} />}
+              {!!selNode.vmkernels?.length && <Vmkernels node={selNode} />}
               <Links data={data} id={selNode.id} />
             </>
           )}
@@ -383,6 +420,8 @@ function Links({ data, id }: { data: Datacenter; id: string }) {
             <span className="text-slate-500">
               {" "}
               · {EDGE_LABEL[r.kind]}
+              {r.vlans.length > 0 && ` · ${vlanText(r.vlans, 6)}`}
+              {r.roles.length > 0 && r.kind !== "storage" && ` · ${r.roles.join(", ")}`}
               {r.detail && ` · ${r.detail}`}
               {r.status !== "ok" && ` · ${r.status}`}
             </span>
@@ -394,6 +433,7 @@ function Links({ data, id }: { data: Datacenter; id: string }) {
 }
 
 function EdgeDetails({ edge, labelOf }: { edge: DcEdge; labelOf: (id: string) => string }) {
+  const hasVlans = edge.kind === "ethernet" || edge.kind === "iscsi";
   return (
     <>
       <h2 className="font-medium">
@@ -404,6 +444,7 @@ function EdgeDetails({ edge, labelOf }: { edge: DcEdge; labelOf: (id: string) =>
         <thead className="text-left text-slate-500">
           <tr>
             <th className="font-medium">Ports</th>
+            {hasVlans && <th className="font-medium">VLANs / roles</th>}
             <th className="font-medium">Detail</th>
           </tr>
         </thead>
@@ -411,8 +452,130 @@ function EdgeDetails({ edge, labelOf }: { edge: DcEdge; labelOf: (id: string) =>
           {edge.links.map((l, i) => (
             <tr key={i} className={`border-t ${l.status === "down" ? "text-red-700" : ""}`}>
               <td className="py-1 font-mono">{linkLabel(l)}</td>
+              {hasVlans && (
+                <td className="py-1">
+                  {(l.vlans ?? []).join(", ") || "untagged"}
+                  {!!l.roles?.length && <span className="block text-slate-500">{l.roles.join(", ")}</span>}
+                </td>
+              )}
               <td className="py-1">
                 {[l.detail, l.status === "ok" ? null : l.status].filter(Boolean).join(" · ") || "—"}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
+const ROLE_STYLE: Record<string, string> = {
+  iscsi: "bg-sky-100 text-sky-800",
+  nfs: "bg-teal-100 text-teal-800",
+  management: "bg-slate-200 text-slate-700",
+  vmotion: "bg-amber-100 text-amber-800",
+  vsan: "bg-violet-100 text-violet-800",
+  vm: "bg-emerald-100 text-emerald-800",
+};
+
+function Roles({ roles }: { roles: string[] }) {
+  return (
+    <>
+      {roles.map((r) => (
+        <span key={r} className={`mr-1 rounded px-1 py-px text-[10px] ${ROLE_STYLE[r] ?? "bg-slate-100 text-slate-600"}`}>
+          {r}
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** Each NIC and HBA of a host: what it carries and where it is plugged in. */
+function Ports({ node }: { node: DcNode }) {
+  const ports = node.ports ?? [];
+  return (
+    <>
+      <h3 className="pt-2 font-medium">Ports ({ports.length})</h3>
+      <table className="w-full text-xs" aria-label="Host ports">
+        <thead className="text-left text-slate-500">
+          <tr>
+            <th className="font-medium">Port</th>
+            <th className="font-medium">Carries</th>
+            <th className="font-medium">Plugged into</th>
+          </tr>
+        </thead>
+        <tbody>
+          {ports.map((p) => (
+            <tr key={p.name} className={`border-t align-top ${p.status === "down" ? "text-red-700" : ""}`}>
+              <td className="py-1">
+                <span className="font-mono">{p.name}</span>
+                <span className="block text-[10px] uppercase text-slate-400">
+                  {p.kind === "nic" ? (p.speed_mbps ? `${p.speed_mbps / 1000} Gb` : "nic") : p.kind}
+                  {p.status === "down" && " · down"}
+                </span>
+              </td>
+              <td className="py-1">
+                <Roles roles={p.roles} />
+                {p.vlans.length > 0 && <span className="block">{vlanText(p.vlans, 6)}</span>}
+                {p.kind === "iscsi" && p.portgroups.length > 0 && (
+                  <span className="block text-slate-500">bound: {p.portgroups.join(", ")}</span>
+                )}
+                {p.kind === "nic" && p.portgroups.length > 0 && (
+                  <span className="block text-slate-500" title={p.portgroups.join(", ")}>
+                    {p.portgroups.length} port group(s)
+                  </span>
+                )}
+                {p.kind !== "iscsi" && p.roles.length === 0 && p.vlans.length === 0 && "—"}
+              </td>
+              <td className="py-1">
+                {p.kind === "iscsi" ? (
+                  (p.targets ?? []).map((t) => (
+                    <span key={t} className="block font-mono">
+                      {t}
+                    </span>
+                  ))
+                ) : p.switch ? (
+                  <>
+                    {p.switch} <span className="font-mono">{p.switch_port}</span>
+                  </>
+                ) : (
+                  <span className="text-slate-400">not found</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
+function Vmkernels({ node }: { node: DcNode }) {
+  return (
+    <>
+      <h3 className="pt-2 font-medium">VMkernel ports</h3>
+      <table className="w-full text-xs" aria-label="VMkernel ports">
+        <thead className="text-left text-slate-500">
+          <tr>
+            <th className="font-medium">vmk</th>
+            <th className="font-medium">IP / VLAN</th>
+            <th className="font-medium">Services · uplinks</th>
+          </tr>
+        </thead>
+        <tbody>
+          {(node.vmkernels ?? []).map((v) => (
+            <tr key={v.name} className="border-t align-top">
+              <td className="py-1 font-mono">{v.name}</td>
+              <td className="py-1">
+                <span className="font-mono">{v.ip ?? "—"}</span>
+                <span className="block text-slate-500">
+                  {v.vlan ? `VLAN ${v.vlan}` : "untagged"}
+                  {v.mtu ? ` · MTU ${v.mtu}` : ""}
+                </span>
+              </td>
+              <td className="py-1">
+                <Roles roles={v.services} />
+                <span className="block font-mono text-slate-500">{v.uplinks.join(", ") || "—"}</span>
               </td>
             </tr>
           ))}

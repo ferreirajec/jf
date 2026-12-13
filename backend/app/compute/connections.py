@@ -23,6 +23,7 @@ from app.models import (
     DeviceType,
     SanLogin,
     StorageLun,
+    StorageSvm,
     StorageVolume,
 )
 from app.netnames import normalize_port, short_name
@@ -30,7 +31,7 @@ from app.netnames import normalize_port, short_name
 
 @dataclass
 class Connection:
-    kind: str  # network | san | storage
+    kind: str  # network | san | iscsi | storage
     manager_id: int  # the vCenter / Hyper-V / VME device it was discovered through
     source: str  # host or datastore name
     source_port: str | None  # vmnic0, vmhba2, or the datastore kind
@@ -43,6 +44,8 @@ class Connection:
     # fc-login, nfs-export, lun-id; "" when nothing matched.
     via: list[str] = field(default_factory=list)
     status: str = "matched"  # matched | unmatched | ambiguous | down
+    vlans: list[str] = field(default_factory=list)  # what the host NIC carries
+    roles: list[str] = field(default_factory=list)  # management, vmotion, iscsi, vm...
 
 
 class _Devices:
@@ -74,12 +77,14 @@ async def build(
         hosts_q = hosts_q.where(ComputeHost.device_id == manager_id)
         stores_q = stores_q.where(ComputeDatastore.device_id == manager_id)
     out: list[Connection] = []
-    if kind in (None, "network", "san"):
+    if kind in (None, "network", "san", "iscsi"):
         hosts = list(await db.scalars(hosts_q))
         if kind in (None, "network"):
             out += await _network(db, hosts, devices)
         if kind in (None, "san"):
             out += await _san(db, hosts, devices)
+        if kind in (None, "iscsi"):
+            out += await _iscsi(db, hosts, devices)
     if kind in (None, "storage"):
         out += await _storage(db, list(await db.scalars(stores_q)), devices)
     return out
@@ -113,6 +118,8 @@ async def _network(db: AsyncSession, hosts: list[ComputeHost], devices: _Devices
                 source=host.name,
                 source_port=nic.get("name"),
                 source_detail=nic.get("mac"),
+                vlans=list(nic.get("vlans") or ()),
+                roles=list(nic.get("roles") or ()),
             )
             peer = nic.get("peer")
             if peer:
@@ -193,6 +200,55 @@ async def _san(db: AsyncSession, hosts: list[ComputeHost], devices: _Devices):
                         via=["fc-login"],
                     )
                 )
+    return out
+
+
+# --- iSCSI adapter <-> array target (LIF) ------------------------------------------------
+
+
+async def _iscsi(db: AsyncSession, hosts: list[ComputeHost], devices: _Devices):
+    """Each iSCSI target address a host adapter is configured with, to the array and the
+    logical interface (and SVM) that answers on it."""
+    lifs: dict[str, tuple[StorageSvm, dict]] = {}
+    for svm in await db.scalars(select(StorageSvm)):
+        for lif in svm.interfaces or ():
+            if lif.get("kind") == "ip" and lif.get("address"):
+                lifs.setdefault(lif["address"], (svm, lif))
+    out = []
+    for host in hosts:
+        for hba in host.hbas or ():
+            if hba.get("kind") != "iscsi":
+                continue
+            for target in hba.get("targets") or ():
+                address = target.rsplit(":", 1)[0]
+                conn = Connection(
+                    kind="iscsi",
+                    manager_id=host.device_id,
+                    source=host.name,
+                    source_port=hba.get("name"),
+                    source_detail=target,
+                    roles=list(hba.get("bound_nics") or ()),
+                )
+                found = lifs.get(address)
+                if found is None:
+                    array = devices.by_ip.get(address)
+                    if array is not None:
+                        conn.target_device_id = array.id
+                        conn.target_name = array.hostname
+                        conn.via.append("iscsi-target")
+                    else:
+                        conn.status = "unmatched"
+                else:
+                    svm, lif = found
+                    array = devices.by_id.get(svm.device_id)
+                    conn.target_device_id = svm.device_id
+                    conn.target_name = array.hostname if array else None
+                    conn.target_port = lif.get("name")
+                    conn.target_detail = svm.name
+                    conn.via.append("iscsi-target")
+                    if lif.get("state") == "down":
+                        conn.status = "down"
+                out.append(conn)
     return out
 
 

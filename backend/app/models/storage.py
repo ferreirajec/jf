@@ -36,6 +36,8 @@ class StorageSvm(_DeviceOwned, Base):
     __tablename__ = "storage_svms"
 
     protocols: Mapped[list[str]] = mapped_column(JSON, default=list)  # nfs, cifs, iscsi, fcp
+    # Its data interfaces (LIFs): [{name, kind: ip|fc, address, wwpn, protocols, node, port}]
+    interfaces: Mapped[list[dict]] = mapped_column(JSON, default=list)
 
 
 class StorageVolume(_DeviceOwned, Base):

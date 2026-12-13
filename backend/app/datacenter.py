@@ -34,6 +34,7 @@ from app.models import (
     HciDatastore,
     HciHost,
     SanLogin,
+    StorageSvm,
     TopologyPosition,
 )
 from app.netnames import short_name
@@ -52,6 +53,8 @@ class DcLink:
     target_port: str | None
     detail: str | None = None  # protocols, MAC/WWPN, datastore
     status: str = "ok"  # ok | down | one-end
+    vlans: list[str] = field(default_factory=list)  # carried by the host NIC
+    roles: list[str] = field(default_factory=list)  # management, vmotion, iscsi, vm...
 
 
 @dataclass
@@ -69,6 +72,10 @@ class DcNode:
     device_type: str | None = None
     status: str = "ok"  # ok | warning | error | down | unknown
     lines: list[str] = field(default_factory=list)  # what the box shows under the name
+    # Hosts: every NIC and HBA with what it carries and where it is plugged in, and the
+    # VMkernel ports (vSphere).
+    ports: list[dict] = field(default_factory=list)
+    vmkernels: list[dict] = field(default_factory=list)
     x: float | None = None
     y: float | None = None
 
@@ -89,7 +96,7 @@ class DcGroup:
 class DcEdge:
     source: str
     target: str
-    kind: str  # ethernet | fc | storage
+    kind: str  # ethernet | iscsi | fc | storage
     links: list[DcLink] = field(default_factory=list)
 
     @property
@@ -131,6 +138,69 @@ def _host_status(h: ComputeHost) -> str:
     if h.maintenance:
         return "warning"
     return "ok"
+
+
+def _ports(h: ComputeHost) -> list[dict]:
+    """The host's NICs and storage adapters, for the details panel."""
+    out = []
+    for nic in h.nics or ():
+        out.append(
+            {
+                "name": nic.get("name"),
+                "kind": "nic",
+                "address": nic.get("mac"),
+                "speed_mbps": nic.get("speed_mbps"),
+                "roles": list(nic.get("roles") or ()),
+                "vlans": list(nic.get("vlans") or ()),
+                "portgroups": list(nic.get("portgroups") or ()),
+                "switch": None,
+                "switch_port": None,
+                "status": "down" if nic.get("link_up") is False else "ok",
+            }
+        )
+    for hba in h.hbas or ():
+        kind = hba.get("kind")
+        if kind not in ("fc", "fcoe", "iscsi"):
+            continue
+        out.append(
+            {
+                "name": hba.get("name"),
+                "kind": "fc" if kind in ("fc", "fcoe") else "iscsi",
+                "address": hba.get("wwpn") or hba.get("iqn"),
+                "speed_mbps": None,
+                "roles": ["iscsi"] if kind == "iscsi" else [],
+                "vlans": [],
+                "portgroups": list(hba.get("bound_nics") or ()),
+                "switch": None,
+                "switch_port": None,
+                "targets": [],
+                "status": "down"
+                if (hba.get("status") or "").lower() in ("offline", "linkdown")
+                else "ok",
+            }
+        )
+    return out
+
+
+def _annotate_port(node: DcNode, c: connections.Connection) -> None:
+    """Where a host port is plugged in (switch, SAN switch) or what it logs in to (iSCSI)."""
+    port = next((p for p in node.ports if p["name"] == c.source_port), None)
+    if port is None:
+        return
+    if c.kind == "iscsi":
+        lif = ":".join(x for x in (c.target_detail, c.target_port) if x)
+        where = " ".join(x for x in (c.target_name, f"({lif})" if lif else None) if x)
+        port.setdefault("targets", []).append(
+            f"{c.source_detail} → {where}" if where else c.source_detail
+        )
+        return
+    if c.target_name or c.target_port:
+        switches = [x for x in (port["switch"], c.target_name) if x]
+        port["switch"] = ", ".join(dict.fromkeys(switches)) or None
+        ports = [x for x in (port["switch_port"], c.target_port) if x]
+        port["switch_port"] = ", ".join(dict.fromkeys(ports)) or None
+    if c.status == "down":
+        port["status"] = "down"
 
 
 def _gb(n: int | None) -> str:
@@ -212,6 +282,8 @@ async def build_datacenter(db: AsyncSession, site: str | None = None) -> Datacen
                 if x
             ],
         )
+        nodes[nid].ports = _ports(h)
+        nodes[nid].vmkernels = list(h.vmkernels or ())
         host_node[(h.device_id, h.name)] = nid
         for key in (short_name(h.name), h.management_ip):
             if key:
@@ -377,6 +449,9 @@ async def build_datacenter(db: AsyncSession, site: str | None = None) -> Datacen
         if s.device_id in in_site
     }
     for c in await connections.build(db):
+        host_nid = host_node.get((c.manager_id, c.source))
+        if host_nid is not None and c.kind in ("network", "san", "iscsi"):
+            _annotate_port(nodes[host_nid], c)
         if c.target_device_id is None or c.status not in ("matched", "down"):
             continue
         target = nodes.get(device_key(c.target_device_id))
@@ -384,10 +459,11 @@ async def build_datacenter(db: AsyncSession, site: str | None = None) -> Datacen
             continue
         status = "down" if c.status == "down" else "ok"
         if c.kind in ("network", "san"):
-            source = host_node.get((c.manager_id, c.source))
+            source = host_nid
             if source is None:
                 continue
-            de = edge(source, target.id, "ethernet" if c.kind == "network" else "fc")
+            kind = "fc" if c.kind == "san" else "iscsi" if "iscsi" in c.roles else "ethernet"
+            de = edge(source, target.id, kind)
             host_first = de.source == source
             de.links.append(
                 DcLink(
@@ -395,8 +471,26 @@ async def build_datacenter(db: AsyncSession, site: str | None = None) -> Datacen
                     c.target_port if host_first else c.source_port,
                     c.source_detail,
                     status,
+                    vlans=list(c.vlans),
+                    roles=list(c.roles),
                 )
             )
+        elif c.kind == "iscsi":
+            # The host's iSCSI sessions to the array: from its cluster, like the datastores.
+            if host_nid is None or nodes[host_nid].group not in groups:
+                continue
+            gid = nodes[host_nid].group
+            de = edge(gid, target.id, "storage")
+            link = DcLink(
+                f"{c.source} {c.source_port}",
+                f"{c.target_detail}:{c.target_port}" if c.target_detail else c.source_detail,
+                f"iSCSI {c.source_detail}",
+                status,
+                roles=["iscsi"],
+            )
+            if de.source != gid:
+                link.source_port, link.target_port = link.target_port, link.source_port
+            de.links.append(link)
         else:
             ds = stores.get((c.manager_id, c.source))
             if ds is None:
@@ -422,6 +516,12 @@ async def build_datacenter(db: AsyncSession, site: str | None = None) -> Datacen
 
     # --- storage array target ports to the SAN switches ---------------------------------
     arrays = [n for n in nodes.values() if n.layer == "storage" and n.device_id]
+    by_wwpn: dict[str, DcNode] = {}  # array FC target ports (ONTAP FC LIFs)
+    for svm in await db.scalars(select(StorageSvm)):
+        array = nodes.get(device_key(svm.device_id))
+        for lif in svm.interfaces or ():
+            if array is not None and lif.get("kind") == "fc" and lif.get("wwpn"):
+                by_wwpn[lif["wwpn"]] = array
     fabric_names = {f.key: f.name for f in await fabrics(db)}
     for login in await db.scalars(select(SanLogin)):
         if "target" not in (login.kind or "") or login.device_id not in in_site:
@@ -431,7 +531,7 @@ async def build_datacenter(db: AsyncSession, site: str | None = None) -> Datacen
             continue
         name = SUFFIX.sub("", login.alias) if login.alias else (login.symbolic or "")
         key = short_name(name) or ""
-        array = next(
+        array = by_wwpn.get(login.wwpn or "") or next(
             (
                 a
                 for a in arrays

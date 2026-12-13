@@ -215,6 +215,27 @@ async def test_discovery_over_the_api(client, admin_headers, ontap_sim):
         "svm_old": ["nfs"],
         "svm_san": ["iscsi", "fcp"],
     }
+    # The SVMs' data interfaces: which address serves which protocol, on which port.
+    lifs = {i["name"]: i for v in s["svms"] for i in v["interfaces"]}
+    assert set(lifs) == {
+        "nfs_lif1",
+        "nfs_lif2",
+        "iscsi_n1_a",
+        "iscsi_n1_b",
+        "iscsi_n2_a",
+        "iscsi_n2_b",
+    }
+    assert lifs["iscsi_n1_a"] | {"node": None} == {
+        "name": "iscsi_n1_a",
+        "kind": "ip",
+        "address": "10.0.2.11",
+        "wwpn": None,
+        "protocols": ["iscsi"],
+        "node": None,
+        "port": "e0d",
+        "state": "up",
+    }
+    assert lifs["nfs_lif1"]["protocols"] == ["nfs", "cifs"]
     assert s["volume_count"] == 6
     assert s["provisioned_bytes"] == 7 * TIB  # root volumes left out
     vols = {v["name"]: v for v in s["volumes"]}

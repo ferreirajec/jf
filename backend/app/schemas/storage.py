@@ -89,6 +89,7 @@ class SvmOut(BaseModel):
     name: str
     state: str | None
     protocols: list[str]
+    interfaces: list[dict] = []
 
 
 class VolumeOut(BaseModel):

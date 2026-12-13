@@ -57,13 +57,15 @@ class DcLinkOut(BaseModel):
     target_port: str | None
     detail: str | None
     status: str  # ok | down | one-end
+    vlans: list[str] = []
+    roles: list[str] = []
 
 
 class DcEdgeOut(BaseModel):
     id: str
     source: str
     target: str
-    kind: str  # ethernet | fc | storage
+    kind: str  # ethernet | iscsi | fc | storage
     links: list[DcLinkOut]
 
 
@@ -81,6 +83,8 @@ class DcNodeOut(BaseModel):
     device_type: str | None
     status: str  # ok | warning | error | down | unknown
     lines: list[str]
+    ports: list[dict] = []
+    vmkernels: list[dict] = []
     x: float | None
     y: float | None
 

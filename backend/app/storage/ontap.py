@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 
+from app.compute.base import norm_wwn
 from app.plugins.base import DiscoveryResult, InventoryItemInfo
 from app.storage.base import (
     Hooks,
@@ -183,6 +184,65 @@ class OntapDriver:
         result.storage = await self.inventory()
         return result
 
+    async def interfaces(self) -> dict[str, list[dict]]:
+        """The SVMs' data LIFs (IP and FC): which address or WWPN serves which protocol,
+        so hosts' iSCSI targets and the fabric logins can be traced to the array. A role
+        without network read access gets none; the rest of the inventory still comes."""
+        out: dict[str, list[dict]] = {}
+        try:
+            ip = await self.records(
+                "/api/network/ip/interfaces",
+                "name,svm.name,ip.address,service_policy.name,location.home_node.name,"
+                "location.home_port.name,state",
+            )
+            fc = await self.records(
+                "/api/network/fc/interfaces",
+                "name,svm.name,wwpn,location.home_node.name,location.home_port.name,state",
+            )
+        except StorageError:
+            return out
+        for lif in ip:
+            svm = _get(lif, "svm.name")
+            if not svm:
+                continue  # cluster and node management
+            policy = (_get(lif, "service_policy.name") or "").lower()
+            protocols = (
+                ["iscsi"]
+                if "block" in policy or "iscsi" in policy
+                else ["nfs", "cifs"]
+                if "file" in policy or "nfs" in policy
+                else []
+            )
+            out.setdefault(svm, []).append(
+                {
+                    "name": lif.get("name"),
+                    "kind": "ip",
+                    "address": _get(lif, "ip.address"),
+                    "wwpn": None,
+                    "protocols": protocols,
+                    "node": _get(lif, "location.home_node.name"),
+                    "port": _get(lif, "location.home_port.name"),
+                    "state": lif.get("state"),
+                }
+            )
+        for lif in fc:
+            svm = _get(lif, "svm.name")
+            if not svm:
+                continue
+            out.setdefault(svm, []).append(
+                {
+                    "name": lif.get("name"),
+                    "kind": "fc",
+                    "address": None,
+                    "wwpn": norm_wwn(lif.get("wwpn")),
+                    "protocols": ["fcp"],
+                    "node": _get(lif, "location.home_node.name"),
+                    "port": _get(lif, "location.home_port.name"),
+                    "state": lif.get("state"),
+                }
+            )
+        return out
+
     async def inventory(self) -> StorageInventory:
         aggregates = await self.records(
             "/api/storage/aggregates",
@@ -202,6 +262,7 @@ class OntapDriver:
             "name,uuid,svm.name,location.volume.name,space.size,os_type,status.state,"
             "serial_number,lun_maps.igroup.name",
         )
+        interfaces = await self.interfaces()
         return StorageInventory(
             pools=[
                 PoolInfo(
@@ -221,6 +282,7 @@ class OntapDriver:
                     uuid=s.get("uuid"),
                     state=s.get("state"),
                     protocols=[p for p in PROTOCOL_FLAGS if _get(s, f"{p}.enabled")],
+                    interfaces=interfaces.get(s["name"], []),
                 )
                 for s in svms
             ],

@@ -334,11 +334,26 @@ Também se abre pelo botão **Data center diagram** na página **Devices**, ao l
 As ligações entre faixas vêm do que a DCM já correlaciona:
 
 - **Ethernet** (cinzento): switch a switch (LLDP/CDP) e placa de rede do host à porta do switch
-  (CDP/LLDP do hipervisor ou do switch, ou o MAC).
+  (CDP/LLDP do hipervisor ou do switch, ou o MAC), com as VLANs e as funções que a placa leva
+  (management, vMotion, vSAN, VMs…).
+- **iSCSI** (azul): as placas de rede do host que levam tráfego iSCSI (port binding do adaptador
+  iSCSI, ou um VMkernel num port group iSCSI), à porta do switch, com a VLAN no rótulo.
 - **Fibre Channel** (violeta): ISLs, HBA do host à porta do switch SAN (login no fabric) e porta
-  de destino do array ao switch SAN. O array é reconhecido pelo alias da porta.
-- **Datastore → array** (verde-azulado, pontilhado): do cluster ao array que serve os seus
-  datastores (export NFS ou LUN).
+  de destino do array ao switch SAN. O array é reconhecido pelo WWPN da sua LIF FC (ONTAP) ou,
+  na falta dela, pelo alias da porta.
+- **Datastore / iSCSI target → array** (verde-azulado, pontilhado): do cluster ao array que serve
+  os seus datastores (export NFS ou LUN) e às LIFs iSCSI a que os adaptadores dos hosts se ligam
+  (endereço do send/static target = endereço da LIF).
+
+Ao clicar num host, o painel mostra cada porta (NIC, HBA FC, adaptador iSCSI): o que leva
+(funções, VLANs, port groups), onde está ligada (switch e porta, switch SAN e porta, ou os targets
+iSCSI e a LIF/SVM do array) e as portas VMkernel (IP, VLAN, MTU, serviços e uplinks). A página
+**Compute** mostra o mesmo nos detalhes do host, e o separador **Connections** tem o tipo
+*iSCSI adapter → array target (LIF)*.
+
+As VLANs vêm do lado do host: port groups standard e distribuídos (vCenter), VMkernel e a VLAN
+nativa que o switch anuncia por CDP/LLDP. A configuração de VLANs das portas do switch ainda não
+é lida, e no Hyper-V e no Morpheus ainda não são recolhidas as VLANs nem o port binding iSCSI.
 
 Uma ligação vista só por uma ponta fica a tracejado; uma ligação em baixo fica a vermelho. As
 caixas tomam a cor do pior estado: equipamento inacessível, saúde em aviso, host desligado ou em
@@ -347,7 +362,8 @@ virtualização não aparece como caixa, mas dá o nome ao grupo dos seus hosts.
 servidor do inventário (mesmo número de série ou nome) é uma só caixa, com ligação à página do
 servidor.
 
-Os filtros são o site, as faixas, os vizinhos fora do inventário e as portas. A disposição pode
+Os filtros são o site, as faixas, os tipos de ligação (Ethernet, iSCSI, FC, Storage), os vizinhos
+fora do inventário e os rótulos das portas. A disposição pode
 ser guardada como a do mapa de rede, mas à parte: **Reset saved** só esquece a deste desenho.
 
 ## Tarefas e upgrades de firmware

@@ -31,6 +31,11 @@ class HostNic:
     link_up: bool | None = None
     switch: str | None = None  # virtual switch it is an uplink of
     peer: NicPeer | None = None
+    # What the uplink carries: the port groups on it, their VLANs, and what they are for
+    # (vm, management, vmotion, vsan, iscsi, nfs, ft, replication, provisioning).
+    portgroups: list[str] = field(default_factory=list)
+    vlans: list[str] = field(default_factory=list)
+    roles: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -42,6 +47,22 @@ class HostHba:
     iqn: str | None = None
     model: str | None = None
     status: str | None = None
+    targets: list[str] = field(default_factory=list)  # iSCSI targets, "address:port"
+    bound_nics: list[str] = field(default_factory=list)  # VMkernel ports bound to it (iSCSI)
+
+
+@dataclass
+class VmkernelInfo:
+    """A VMkernel port (ESXi) or host virtual NIC: the host's own address on a network."""
+
+    name: str  # vmk0
+    ip: str | None = None
+    portgroup: str | None = None
+    vlan: str | None = None
+    switch: str | None = None
+    mtu: int | None = None
+    services: list[str] = field(default_factory=list)  # management, vmotion, vsan, iscsi…
+    uplinks: list[str] = field(default_factory=list)  # physical NICs it goes out through
 
 
 @dataclass
@@ -81,6 +102,7 @@ class HostInfo:
     vm_count: int = 0
     nics: list[HostNic] = field(default_factory=list)
     hbas: list[HostHba] = field(default_factory=list)
+    vmkernels: list[VmkernelInfo] = field(default_factory=list)
 
 
 @dataclass

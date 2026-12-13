@@ -524,6 +524,18 @@ export interface StorageSvm {
   name: string;
   state: string | null;
   protocols: string[];
+  interfaces?: SvmInterface[];
+}
+
+export interface SvmInterface {
+  name: string;
+  kind: "ip" | "fc";
+  address: string | null;
+  wwpn: string | null;
+  protocols: string[];
+  node: string | null;
+  port: string | null;
+  state: string | null;
 }
 
 export interface StorageVolume {
@@ -894,6 +906,20 @@ export interface HostNic {
   link_up: boolean | null;
   switch: string | null;
   peer: NicPeer | null;
+  portgroups?: string[];
+  vlans?: string[];
+  roles?: string[];
+}
+
+export interface VmkernelInfo {
+  name: string;
+  ip: string | null;
+  portgroup: string | null;
+  vlan: string | null;
+  switch: string | null;
+  mtu: number | null;
+  services: string[];
+  uplinks: string[];
 }
 
 export interface HostHba {
@@ -904,6 +930,8 @@ export interface HostHba {
   iqn: string | null;
   model: string | null;
   status: string | null;
+  targets?: string[];
+  bound_nics?: string[];
 }
 
 export interface ComputeHost extends ComputeOwned {
@@ -927,6 +955,7 @@ export interface ComputeHost extends ComputeOwned {
   vm_count: number;
   nics: HostNic[];
   hbas: HostHba[];
+  vmkernels?: VmkernelInfo[];
   server_device_id: number | null;
 }
 
@@ -992,7 +1021,7 @@ export interface ComputeNetwork extends ComputeOwned {
   vm_count: number;
 }
 
-export type ConnectionKind = "network" | "san" | "storage";
+export type ConnectionKind = "network" | "san" | "iscsi" | "storage";
 export type ConnectionStatus = "matched" | "unmatched" | "ambiguous" | "down";
 
 export interface ComputeConnection {
@@ -1007,6 +1036,8 @@ export interface ComputeConnection {
   target_detail: string | null;
   via: string[];
   status: ConnectionStatus;
+  vlans?: string[];
+  roles?: string[];
 }
 
 export interface ComputeManager {
@@ -1165,13 +1196,15 @@ export interface HciOverview {
 
 export type DcLayer = "network" | "compute" | "san" | "storage";
 export type DcStatus = "ok" | "warning" | "error" | "down" | "unknown";
-export type DcEdgeKind = "ethernet" | "fc" | "storage";
+export type DcEdgeKind = "ethernet" | "iscsi" | "fc" | "storage";
 
 export interface DcLink {
   source_port: string | null;
   target_port: string | null;
   detail: string | null;
   status: "ok" | "down" | "one-end";
+  vlans?: string[];
+  roles?: string[];
 }
 
 export interface DcEdge {
@@ -1196,8 +1229,24 @@ export interface DcNode {
   device_type: string | null;
   status: DcStatus;
   lines: string[];
+  ports?: DcPort[];
+  vmkernels?: VmkernelInfo[];
   x: number | null;
   y: number | null;
+}
+
+export interface DcPort {
+  name: string;
+  kind: "nic" | "fc" | "iscsi";
+  address: string | null;
+  speed_mbps: number | null;
+  roles: string[];
+  vlans: string[];
+  portgroups: string[];
+  switch: string | null;
+  switch_port: string | null;
+  targets?: string[];
+  status: "ok" | "down";
 }
 
 export interface DcGroup {
