@@ -295,7 +295,7 @@ function Hosts({ deviceId }: { deviceId: string }) {
                 )}
               </td>
               <td className="pr-3">
-                {h.cpu_cores ?? "?"} cores · {formatMhz(h.cpu_mhz)}
+                {h.cpu_cores == null ? "—" : `${h.cpu_cores} cores · ${formatMhz(h.cpu_mhz)}`}
               </td>
               <td className="pr-3">{formatCapacity(h.memory_bytes)}</td>
               <td className="pr-3">{h.version ?? "—"}</td>
@@ -342,7 +342,7 @@ function VmDetail({ vm }: { vm: ComputeVm }) {
         <dd className="font-mono">{vm.uuid ?? "—"}</dd>
         <dt className="text-slate-500">Hardware</dt>
         <dd>{vm.version ?? "—"}</dd>
-        <dt className="text-slate-500">Tools</dt>
+        <dt className="text-slate-500">Guest tools</dt>
         <dd>{vm.tools_status ?? "—"}</dd>
         <dt className="text-slate-500">Storage used</dt>
         <dd>
@@ -714,7 +714,8 @@ export function ComputePage() {
         <p className="rounded-lg bg-white p-4 text-sm text-slate-600 shadow">
           No virtualisation manager yet. Add the vCenter (or a standalone ESXi host) as a device of type{" "}
           <code>hypervisor</code> with an API credential (a read-only vSphere user is enough), API platform{" "}
-          <code>vmware_vcenter</code> and port 443, then run a discovery.
+          <code>vmware_vcenter</code> and port 443; or a Hyper-V host or failover cluster node with API platform{" "}
+          <code>microsoft_hyperv</code> and port 5986 (WinRM over HTTPS). Then run a discovery.
         </p>
       ) : (
         <>

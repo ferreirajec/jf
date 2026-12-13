@@ -790,10 +790,11 @@ cd backend && python -m tests.ontapsim --port 8443
 Crie o equipamento com IP `127.0.0.1` (ou o IP da máquina, se a aplicação correr em Docker), porta
 API `8443` e **Verify TLS certificate** desligado.
 
-## Inventário de computação (VMware vCenter)
+## Inventário de computação (VMware vCenter, Microsoft Hyper-V)
 
 A página **Compute** mostra o que os gestores de virtualização reportam e como os hosts estão
-ligados ao resto do datacenter. É só de leitura: a DCM nunca altera nada no vCenter.
+ligados ao resto do datacenter. É só de leitura: a DCM nunca altera nada no vCenter nem nos
+hosts Hyper-V.
 
 **1. Ligar o vCenter** (ou um ESXi isolado).
 - Em **Credentials**, crie uma credencial do tipo **API** com um utilizador do vSphere. Chega um
@@ -843,7 +844,62 @@ cd backend && python -m tests.vcsim --port 8989
 Os testes do backend que usam o vcsim procuram-no em `$VCSIM`, no `PATH` ou em
 `/var/tmp/vcsim/vcsim` e são ignorados se não existir (na CI é obrigatório).
 
-Hyper-V e HPE Morpheus VM Essentials vêm a seguir, com o mesmo modelo de dados.
+### Microsoft Hyper-V
+
+A DCM fala com os hosts Hyper-V (Windows Server 2016 ou mais recente) por **WinRM**, o
+PowerShell remoting, e corre neles um único script de leitura
+(`backend/app/compute/scripts/hyperv_inventory.ps1`) que devolve tudo em JSON. Não instala nada
+nos hosts.
+
+**1. Preparar os hosts.**
+- WinRM por HTTPS na porta **5986** (recomendado): `winrm quickconfig -transport:https` com um
+  certificado do servidor, ou por GPO. A porta 5985 (HTTP) também funciona; a autenticação NTLM
+  cifra as mensagens mesmo assim.
+- Uma conta de domínio (ou local) para a DCM. Tem de pertencer, em cada host, aos grupos
+  **Hyper-V Administrators** e **Remote Management Users**. Num cluster também precisa de ler
+  o cluster (`Grant-ClusterAccess -User LAB\svc-dcm -ReadOnly`).
+- Por omissão a autenticação é **NTLM**. Outras opções em `WINRM_AUTH`: `basic` (contas locais,
+  só sobre HTTPS), `kerberos` (precisa de krb5 configurado no servidor da DCM), `credssp`.
+
+**2. Ligar o host ou o cluster.**
+- Em **Credentials**, crie uma credencial do tipo **API** com o utilizador no formato
+  `DOMINIO\utilizador` (ou `utilizador@dominio`).
+- Crie o equipamento do tipo `hypervisor` com o IP ou nome de um host, a credencial em
+  **API credential** e a plataforma **Microsoft Hyper-V (WinRM)** (`microsoft_hyperv`). A porta
+  passa para 5986.
+- Se o host for nó de um failover cluster, a DCM lê o cluster inteiro: pede a lista de nós e
+  liga-se diretamente a cada um (pelo IP na rede de cluster *ClusterAndClient*, senão pelo nome).
+  Assim evita a delegação de credenciais (o "double hop"). Um nó que não responde aparece como
+  *unreachable*; um nó parado aparece como *down*.
+- **Verify TLS certificate**: os certificados do WinRM vêm normalmente da CA interna. Instale essa
+  CA no servidor da DCM (`update-ca-certificates`) ou desligue a verificação.
+
+| O quê | Dados |
+|---|---|
+| Cluster | nome, domínio, nós, CPU e memória totais |
+| Hosts | fabricante, modelo, número de série, UUID, CPU (sockets, cores, threads), memória, versão do Windows, NICs físicas (MAC, velocidade, link e o vSwitch que servem, também através de equipas LBFO), HBAs (FC com WWPN/WWNN, iSCSI com IQN) |
+| VMs | estado, host, se é *clustered*, geração e versão, vCPU, memória (atribuída ou de arranque), SO e FQDN do guest (pelos integration services), IPs, placas de rede (MAC, vSwitch, VLAN de acesso ou trunk), discos (VHDX dinâmico/fixo/diferencial, tamanho, espaço usado, onde está, discos pass-through) |
+| Datastores | Cluster Shared Volumes (CSV), volumes locais e de SAN de cada host, shares SMB onde há VMs; o id `naa.…` do LUN por baixo de cada CSV ou volume de SAN |
+| Redes | vSwitches (external, internal, private) e uma rede por vSwitch e VLAN que as VMs usam |
+
+As ligações (separador **Connections**) funcionam como no vCenter: HBA FC → switch SAN pelo WWPN,
+CSV → LUN ONTAP pelo `naa.600a0980…`, host → servidor físico pelo número de série. O Windows não
+envia nem guarda LLDP/CDP por omissão, por isso a NIC → porta do switch só aparece pelo lado do
+switch, quando a placa de rede envia LLDP (muitas placas fazem-no no firmware) e o MAC aparece na
+tabela de vizinhos.
+
+Para experimentar sem Hyper-V, há um simulador WinRM (HTTPS e NTLM) que corre o script verdadeiro
+no PowerShell 7 (`pwsh`) com cmdlets de Hyper-V simulados:
+
+```bash
+cd backend && python -m tests.winrmsim --port 5986
+# 127.0.0.1 e 127.0.0.2: nós do cluster HVCLU01; 127.0.0.3: host isolado HV10;
+# 127.0.0.4: Windows sem Hyper-V. Utilizador LAB\svc-dcm-hv, password winrm-pass-5512
+```
+
+Os testes que o usam são ignorados sem `pwsh` (na CI é obrigatório).
+
+HPE Morpheus VM Essentials vem a seguir, com o mesmo modelo de dados.
 
 ## Estrutura
 
@@ -853,7 +909,7 @@ backend/    FastAPI, SQLAlchemy 2 (async), Alembic, structlog, Celery, pysnmp, t
   app/discovery/   cliente SNMP e serviço de descoberta
   app/jobs/        jobs, aprovações e upgrades de firmware por SSH
   app/storage/     cliente REST do ONTAP, inventário de storage e jobs de provisionamento
-  app/compute/     gestores de virtualização (vCenter), inventário de computação e ligações
+  app/compute/     gestores de virtualização (vCenter, Hyper-V), inventário de computação e ligações
   app/workers/     tarefas Celery (descoberta, redescoberta periódica, jobs)
 frontend/   React 18, TypeScript, Vite, Tailwind, TanStack Query, Zustand
 scripts/    smoke-test.sh
@@ -920,5 +976,5 @@ scripts/    smoke-test.sh
 9. ~~Alertas e notificações (e-mail, Teams, Slack)~~
 9b. ~~SAN Fibre Channel (Brocade, Cisco MDS): portas, logins, zoning, redundância de fabric~~
 10. ~~Auditoria e verificação das host keys SSH; credenciais no HashiCorp Vault; gestão de utilizadores locais~~ (LDAP/OIDC fica para mais tarde)
-10b. Inventário de computação: ~~VMware vCenter~~, Hyper-V, HPE Morpheus VM Essentials
+10b. Inventário de computação: ~~VMware vCenter~~, ~~Hyper-V~~, HPE Morpheus VM Essentials
 11. HTTPS, Helm, Prometheus/Grafana

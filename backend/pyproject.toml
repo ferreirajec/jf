@@ -21,6 +21,7 @@ dependencies = [
     "ntc-templates>=7",
     "httpx>=0.27",  # storage array REST APIs
     "pyvmomi>=8.0.3",  # VMware vCenter / ESXi (vSphere API)
+    "pywinrm>=0.5",  # Microsoft Hyper-V (WinRM / PowerShell remoting)
 ]
 
 [project.optional-dependencies]
@@ -39,6 +40,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+[tool.setuptools.package-data]
+"app.compute" = ["scripts/*.ps1"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

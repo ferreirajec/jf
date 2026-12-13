@@ -34,16 +34,20 @@ jobs:
           echo "4c79fd49d94ffdb7a9095350ff71f38e77e90036bd0bc26b50362219ac88fd13  /tmp/vcsim.tgz" | sha256sum -c -
           sudo tar -xzf /tmp/vcsim.tgz -C /usr/local/bin vcsim
           vcsim -h 2>&1 | head -1
+      - name: PowerShell for the WinRM (Hyper-V) simulator (preinstalled on the runner)
+        run: pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
       - run: ruff check . && ruff format --check .
       - name: Tests (SQLite)
         run: pytest -q
         env:
           REQUIRE_VCSIM: "1"
+          REQUIRE_PWSH: "1"
       - name: Tests (Postgres)
         run: pytest -q
         env:
           TEST_DATABASE_URL: postgresql+asyncpg://dcm:dcm@localhost:5432/dcm
           REQUIRE_VCSIM: "1"
+          REQUIRE_PWSH: "1"
 
   frontend:
     runs-on: ubuntu-latest
@@ -97,12 +101,20 @@ jobs:
           cd backend && python -m tests.vcsim --host 0.0.0.0 --port 8989 > /tmp/vcsim.log 2>&1 &
           for _ in $(seq 1 20); do grep -q "listening" /tmp/vcsim.log && break; sleep 1; done
           cat /tmp/vcsim.log
-      - name: Smoke test (web, API, worker, SNMP, SSH, SAN, storage and vCenter discovery, firmware and storage pre-checks)
+      - name: Start WinRM (Hyper-V) simulator on the host
+        run: |
+          pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+          pip install pyspnego
+          cd backend && python -m tests.winrmsim --host 0.0.0.0 --port 5986 > /tmp/winrmsim.log 2>&1 &
+          for _ in $(seq 1 20); do (echo > /dev/tcp/127.0.0.1/5986) 2>/dev/null && break; sleep 1; done
+          cat /tmp/winrmsim.log
+      - name: Smoke test (web, API, worker, SNMP, SSH, SAN, storage, vCenter and Hyper-V discovery, firmware and storage pre-checks)
         run: |
           # The host, as seen from the worker container, is its network gateway.
           GATEWAY=$(docker inspect "$(docker compose ps -q worker)" \
             -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}')
           export SNMP_HOST=$GATEWAY SSH_HOST=$GATEWAY ONTAP_HOST=$GATEWAY VCENTER_HOST=$GATEWAY
+          export HYPERV_HOST=$GATEWAY
           scripts/smoke-test.sh
         env:
           ADMIN_PASSWORD: change-me-now
@@ -127,6 +139,11 @@ jobs:
           VCENTER_USER: svc-dcm-reader
           VCENTER_PASSWORD: vcsim-pass-7731
           VCENTER_VERIFY_TLS: "false"
+          # tests/winrmsim.py: a standalone Hyper-V host, NTLM, self-signed certificate
+          HYPERV_PORT: "5986"
+          HYPERV_USER: LAB\svc-dcm-hv
+          HYPERV_PASSWORD: winrm-pass-5512
+          HYPERV_VERIFY_TLS: "false"
       - name: Logs
         if: always()
         run: docker compose logs --no-color

@@ -6,7 +6,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { useDiscovery } from "../hooks/useDiscovery";
 import { hasCredential } from "../utils/format";
 import { api } from "../services/api";
-import { PLATFORM_LABEL } from "../utils/compute";
+import { DEFAULT_API_PORT, isComputePlatform, PLATFORM_LABEL } from "../utils/compute";
 import { HEALTH_STATUSES, type Device, type DeviceCreate, type DeviceType, type HealthStatus } from "../types/api";
 
 const DEVICE_TYPES: DeviceType[] = ["switch", "router", "firewall", "san-switch", "storage", "server", "hypervisor", "other"];
@@ -147,9 +147,13 @@ export function DevicesPage() {
               value={form.device_type}
               onChange={(e) => {
                 const device_type = e.target.value as DeviceType;
-                // A hypervisor device is a vCenter (or ESXi) reached through its API.
-                const api_platform = device_type === "hypervisor" ? "vmware_vcenter" : form.api_platform;
-                setForm({ ...form, device_type, api_platform });
+                // A hypervisor device is reached through a virtualisation API (vCenter by default).
+                const api_platform =
+                  device_type === "hypervisor" && !isComputePlatform(form.api_platform)
+                    ? "vmware_vcenter"
+                    : form.api_platform;
+                const api_port = DEFAULT_API_PORT[api_platform ?? ""] ?? form.api_port;
+                setForm({ ...form, device_type, api_platform, api_port });
               }}
             >
               {DEVICE_TYPES.map((t) => (
@@ -249,7 +253,11 @@ export function DevicesPage() {
             <select
               className="mt-1 w-full rounded border px-2 py-1"
               value={form.api_platform ?? ""}
-              onChange={(e) => setForm({ ...form, api_platform: e.target.value || null })}
+              onChange={(e) => {
+                const api_platform = e.target.value || null;
+                const api_port = DEFAULT_API_PORT[api_platform ?? "netapp_ontap"] ?? form.api_port;
+                setForm({ ...form, api_platform, api_port });
+              }}
             >
               <option value="">default (netapp_ontap)</option>
               {apiPlatforms.data?.map((p) => (

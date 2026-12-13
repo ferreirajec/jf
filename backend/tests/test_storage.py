@@ -139,7 +139,7 @@ async def test_api_credential_and_device_fields(client, admin_headers):
     assert r.json()["secret_fields"] == ["password"]
 
     r = await client.get("/api/v1/devices/api-platforms", headers=admin_headers)
-    assert r.json() == ["netapp_ontap", "vmware_vcenter"]
+    assert r.json() == ["netapp_ontap", "vmware_vcenter", "microsoft_hyperv"]
 
     ssh = await _credential(
         client, admin_headers, {"name": "s", "kind": "ssh", "username": "u", "password": "p"}

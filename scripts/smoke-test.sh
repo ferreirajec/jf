@@ -282,21 +282,21 @@ print(json.dumps({"device_id": s["device_id"], "operation": "create-volume", "sv
   echo "  OK"
 fi
 
-# Optional: virtualisation manager over its API (VMware vCenter / ESXi, or govmomi's vcsim:
-# python -m tests.vcsim). Set VCENTER_HOST, VCENTER_USER and VCENTER_PASSWORD (and
-# VCENTER_PORT, VCENTER_VERIFY_TLS=false for a self-signed certificate). Read only.
-if [ -n "${VCENTER_HOST:-}" ]; then
-  echo "Compute inventory from $VCENTER_HOST:${VCENTER_PORT:-443}:"
-  CRED=$(VC_CRED_NAME="vcenter-$HOST" python3 -c '
+# Discovers a virtualisation manager through its API and prints its inventory, read only.
+# Arguments: name, address, port, user, password, verify TLS, API platform, vendor.
+compute_check() {
+  local name=$1 address=$2 port=$3 user=$4 password=$5 verify=$6 platform=$7 vendor=$8
+  echo "Compute inventory from $address:$port ($platform):"
+  CRED=$(CRED_NAME="$name" CRED_USER="$user" CRED_PASSWORD="$password" python3 -c '
 import json, os
-print(json.dumps({"name": os.environ["VC_CRED_NAME"], "kind": "api",
-                  "username": os.environ["VCENTER_USER"], "password": os.environ["VCENTER_PASSWORD"]}))' |
+print(json.dumps({"name": os.environ["CRED_NAME"], "kind": "api",
+                  "username": os.environ["CRED_USER"], "password": os.environ["CRED_PASSWORD"]}))' |
     curl -fsS -X POST "$API/credentials" -H "Authorization: Bearer $TOKEN" \
       -H 'Content-Type: application/json' -d @- |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
   DEV=$(curl -fsS -X POST "$API/devices" -H "Authorization: Bearer $TOKEN" \
     -H 'Content-Type: application/json' \
-    -d "{\"hostname\":\"vcenter-$HOST\",\"management_ip\":\"$VCENTER_HOST\",\"vendor\":\"VMware\",\"device_type\":\"hypervisor\",\"api_platform\":\"vmware_vcenter\",\"api_credential_id\":$CRED,\"api_port\":${VCENTER_PORT:-443},\"api_verify_tls\":${VCENTER_VERIFY_TLS:-true}}" |
+    -d "{\"hostname\":\"$name\",\"management_ip\":\"$address\",\"vendor\":\"$vendor\",\"device_type\":\"hypervisor\",\"api_platform\":\"$platform\",\"api_credential_id\":$CRED,\"api_port\":$port,\"api_verify_tls\":$verify}" |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
   curl -fsS -X POST "$API/devices/$DEV/discover" -H "Authorization: Bearer $TOKEN" >/dev/null
   STATUS=pending
@@ -322,6 +322,22 @@ assert m["hosts"] > 0'
   curl -fsS -X DELETE "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN"
   curl -fsS -X DELETE "$API/credentials/$CRED" -H "Authorization: Bearer $TOKEN"
   echo "  OK"
+}
+
+# Optional: VMware vCenter / ESXi (or govmomi's vcsim: python -m tests.vcsim). Set
+# VCENTER_HOST, VCENTER_USER and VCENTER_PASSWORD (and VCENTER_PORT, VCENTER_VERIFY_TLS=false
+# for a self-signed certificate).
+if [ -n "${VCENTER_HOST:-}" ]; then
+  compute_check "vcenter-$HOST" "$VCENTER_HOST" "${VCENTER_PORT:-443}" "$VCENTER_USER" \
+    "$VCENTER_PASSWORD" "${VCENTER_VERIFY_TLS:-true}" vmware_vcenter VMware
+fi
+
+# Optional: a Microsoft Hyper-V host or failover cluster node over WinRM (or the simulator:
+# python -m tests.winrmsim). Set HYPERV_HOST, HYPERV_USER (DOMAIN\user) and HYPERV_PASSWORD
+# (and HYPERV_PORT, default 5986, HYPERV_VERIFY_TLS=false for a self-signed certificate).
+if [ -n "${HYPERV_HOST:-}" ]; then
+  compute_check "hyperv-$HOST" "$HYPERV_HOST" "${HYPERV_PORT:-5986}" "$HYPERV_USER" \
+    "$HYPERV_PASSWORD" "${HYPERV_VERIFY_TLS:-true}" microsoft_hyperv Microsoft
 fi
 
 # Optional: an SSH credential whose secret is in Vault (the app must have VAULT_ADDR...).
