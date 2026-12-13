@@ -9,6 +9,8 @@ import type {
   Alert,
   AlertEvaluation,
   AlertList,
+  AuditFilters,
+  AuditList,
   AlertSummary,
   ChannelWrite,
   NotificationChannel,
@@ -107,6 +109,26 @@ async function request<T>(path: string, init: RequestInit = {}, retry = true): P
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
+/** A file download that needs the access token (a plain link would not send it). */
+async function download(path: string, filename: string, retry = true): Promise<void> {
+  const token = useAuth.getState().accessToken;
+  const res = await fetch(`${BASE}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (res.status === 401 && retry && (await tryRefresh())) return download(path, filename, false);
+  if (!res.ok) throw await parseError(res);
+  const url = URL.createObjectURL(await res.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function auditQuery(filters: AuditFilters): string {
+  const qs = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) if (value) qs.set(key, value);
+  return qs.toString();
+}
+
 export const api = {
   login: (username: string, password: string) =>
     request<TokenPair>("/auth/login", {
@@ -126,6 +148,7 @@ export const api = {
   updateDevice: (id: number, body: DeviceUpdate) =>
     request<Device>(`/devices/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteDevice: (id: number) => request<void>(`/devices/${id}`, { method: "DELETE" }),
+  forgetSshHostKey: (id: number) => request<Device>(`/devices/${id}/ssh-host-key`, { method: "DELETE" }),
   discoverDevice: (id: number) => request<DiscoveryRun>(`/devices/${id}/discover`, { method: "POST" }),
   discoverAll: () => request<{ queued: number }>("/devices/discover-all", { method: "POST" }),
   discoveryRuns: (id: number) => request<DiscoveryRun[]>(`/devices/${id}/discovery-runs`),
@@ -230,4 +253,10 @@ export const api = {
   sanRedundancy: () => request<SanRedundancy>("/san/redundancy"),
   createStorageJob: (body: StorageJobCreate) =>
     request<JobDetail>("/jobs/storage", { method: "POST", body: JSON.stringify(body) }),
+
+  listAudit: (filters: AuditFilters, limit: number, offset: number) =>
+    request<AuditList>(`/audit?${auditQuery(filters)}&limit=${limit}&offset=${offset}`),
+  auditActions: () => request<string[]>("/audit/actions"),
+  exportAudit: (filters: AuditFilters) =>
+    download(`/audit/export.csv?${auditQuery(filters)}`, `audit-${new Date().toISOString().slice(0, 10)}.csv`),
 };

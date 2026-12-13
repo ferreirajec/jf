@@ -64,6 +64,10 @@ class Device(Base):
     ssh_port: Mapped[int] = mapped_column(default=22, server_default="22")
     # Netmiko device type (cisco_ios, cisco_nxos, arista_eos); None = autodetect.
     ssh_platform: Mapped[str | None] = mapped_column(String(32))
+    # Host key the device presented ("ssh-ed25519 AAAA..."): remembered at the first login
+    # (SSH_HOST_KEY_POLICY=tofu) and required to match from then on.
+    ssh_host_key: Mapped[str | None] = mapped_column(Text)
+    ssh_host_key_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # Management REST API (storage arrays), alongside or instead of SNMP and SSH
     api_credential_id: Mapped[int | None] = mapped_column(

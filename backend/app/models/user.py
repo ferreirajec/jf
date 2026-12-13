@@ -14,6 +14,7 @@ class Role(enum.StrEnum):
     NETWORK_ENGINEER = "network-engineer"
     STORAGE_ENGINEER = "storage-engineer"
     AUTOMATION = "automation"
+    AUDITOR = "auditor"  # read-only, plus the audit trail
 
 
 class User(Base):

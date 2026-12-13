@@ -24,6 +24,11 @@ if settings.discovery_interval_minutes > 0:
         "task": "dcm.discover_stale_devices",
         "schedule": 60.0,  # checks every minute which devices are due
     }
+if settings.audit_retention_days > 0:
+    celery_app.conf.beat_schedule["purge-audit"] = {
+        "task": "dcm.purge_audit",
+        "schedule": 6 * 3600.0,
+    }
 if settings.alert_evaluation_seconds > 0:
     # Raises and resolves alerts, and sends them to the notification channels.
     celery_app.conf.beat_schedule["evaluate-alerts"] = {

@@ -540,7 +540,7 @@ async def test_cancel_while_running(client, users, sim, queued_jobs, monkeypatch
         ssh_platform="cisco_ios",
     )
 
-    def slow_upgrade(host, port, auth, platform, image, options, progress):
+    def slow_upgrade(host, port, auth, platform, image, options, progress, **_):
         progress.on_step("copy")
         if progress.cancel.wait(timeout=10):
             raise Cancelled("cancelled")

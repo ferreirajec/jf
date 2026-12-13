@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     snmp_timeout_seconds: float = 3
     snmp_retries: int = 1
     ssh_timeout_seconds: int = 15
+    # SSH host keys: tofu remembers the key of the first login and refuses a different one;
+    # strict only connects to devices whose key is already known; off accepts any key.
+    ssh_host_key_policy: Literal["tofu", "strict", "off"] = "tofu"
 
     # Jobs and firmware upgrades
     job_require_approval: bool = True  # dry runs never need approval
@@ -47,6 +50,7 @@ class Settings(BaseSettings):
 
     # Alerts and notifications
     alert_evaluation_seconds: int = 60  # how often the worker evaluates alerts; 0: never
+    audit_retention_days: int = 365  # audit events older than this are deleted; 0: keep all
     alert_pool_critical_percent: float = 97  # warning from storage_max_pool_usage_percent
     alert_failed_job_hours: int = 24  # failed jobs older than this raise no alert
     public_url: str | None = None  # e.g. https://dcm.example.com, for links in messages

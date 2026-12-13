@@ -3,6 +3,7 @@ import { NavLink, Navigate, Outlet, useLocation } from "react-router-dom";
 import { api } from "../services/api";
 import { useAuth } from "../store/auth";
 import { navBadge } from "../utils/alerts";
+import { canReadAudit } from "../utils/roles";
 
 export function Layout() {
   const { accessToken, logout } = useAuth();
@@ -74,6 +75,11 @@ export function Layout() {
             <NavLink to="/credentials" className={({ isActive }) => (isActive ? "underline" : "")}>
               Credentials
             </NavLink>
+            {canReadAudit(me.data?.role) && (
+              <NavLink to="/audit" className={({ isActive }) => (isActive ? "underline" : "")}>
+                Audit
+              </NavLink>
+            )}
           </nav>
         </div>
         <div className="flex items-center gap-4 text-sm">

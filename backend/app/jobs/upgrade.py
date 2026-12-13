@@ -13,7 +13,7 @@ import re
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import ClassVar
 
 import paramiko
@@ -21,6 +21,7 @@ from netmiko import ConnectHandler, SSHDetect
 from netmiko.base_connection import BaseConnection
 from netmiko.exceptions import NetmikoBaseException
 
+from app.discovery.hostkeys import HostKey, HostKeyError, pinned, verify
 from app.discovery.ssh import SshAuth, _first_line, _params, supported_platforms
 from app.plugins.registry import get_ssh_plugin
 
@@ -58,6 +59,7 @@ class Options:
     reload_wait: float = 120
     poll_interval: float = 30
     reload_timeout: float = 1800
+    ssh_extra: dict = field(default_factory=dict)  # host key pinning (set by upgrade())
 
 
 @dataclass
@@ -211,7 +213,7 @@ class Session:
         progress: Progress,
     ):
         self.progress = progress
-        params = _params(host, port, auth, options.ssh_timeout)
+        params = _params(host, port, auth, options.ssh_timeout, options.ssh_extra)
         self.conn: BaseConnection = ConnectHandler(device_type=platform, **params)
         if auth.enable_secret and not self.conn.check_enable_mode():
             self.conn.enable()
@@ -270,8 +272,10 @@ class Session:
             pass
 
 
-def detect_platform(host: str, port: int, auth: SshAuth, timeout: float) -> str:
-    detector = SSHDetect(device_type="autodetect", **_params(host, port, auth, timeout))
+def detect_platform(
+    host: str, port: int, auth: SshAuth, timeout: float, extra: dict | None = None
+) -> str:
+    detector = SSHDetect(device_type="autodetect", **_params(host, port, auth, timeout, extra))
     try:
         platform = detector.autodetect()
     finally:
@@ -300,9 +304,18 @@ def upgrade(
     image: ImageSpec,
     options: Options,
     progress: Progress,
+    host_key: str | None = None,
 ) -> Outcome:
+    """``host_key`` is the key stored on the device: the device must present it (or, with
+    none stored, the policy decides) and every login of the upgrade is pinned to it."""
     try:
-        return _upgrade(host, port, auth, platform, image, options, progress)
+        key = HostKey(expected=host_key)
+        verify(host, port, key, options.ssh_timeout)
+        with pinned(host, port, key) as extra:
+            options = replace(options, ssh_extra=extra)
+            return _upgrade(host, port, auth, platform, image, options, progress)
+    except HostKeyError as exc:
+        raise UpgradeError(str(exc)) from None
     except (UpgradeError, Cancelled):
         raise
     except SSH_ERRORS as exc:
@@ -312,7 +325,7 @@ def upgrade(
 def _upgrade(host, port, auth, platform, image, options, progress) -> Outcome:  # noqa: C901
     progress.on_step("pre-checks")
     if not platform:
-        platform = detect_platform(host, port, auth, options.ssh_timeout)
+        platform = detect_platform(host, port, auth, options.ssh_timeout, options.ssh_extra)
         progress.on_log(f"Detected platform: {platform}\n")
     if platform not in DRIVERS:
         raise UpgradeError(f"upgrades are not supported on {platform!r}")
