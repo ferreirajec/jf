@@ -11,7 +11,7 @@ logs:
 
 # Run against the stack started by `make up`.
 smoke:
-	ADMIN_PASSWORD=$$(grep ^FIRST_ADMIN_PASSWORD= .env | cut -d= -f2-) scripts/smoke-test.sh
+	ADMIN_PASSWORD="$${ADMIN_PASSWORD:-$$(grep ^FIRST_ADMIN_PASSWORD= .env | cut -d= -f2-)}" scripts/smoke-test.sh
 
 migrate:
 	cd backend && .venv/bin/alembic upgrade head

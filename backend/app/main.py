@@ -34,6 +34,7 @@ async def seed_admin() -> None:
                 full_name="Administrator",
                 password_hash=hash_password(settings.first_admin_password),
                 role=Role.ADMIN,
+                must_change_password=settings.first_admin_must_change_password,
             )
         )
         await db.commit()

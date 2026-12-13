@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { NavLink, Navigate, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Navigate, Outlet, useLocation } from "react-router-dom";
 import { api } from "../services/api";
 import { useAuth } from "../store/auth";
 import { navBadge } from "../utils/alerts";
@@ -8,24 +8,29 @@ import { canReadAudit } from "../utils/roles";
 export function Layout() {
   const { accessToken, logout } = useAuth();
   const me = useQuery({ queryKey: ["me"], queryFn: api.me, enabled: !!accessToken });
+  // Until a temporary password is changed, the API answers nothing else.
+  const ready = !!accessToken && !!me.data && !me.data.must_change_password;
   const jobs = useQuery({
     queryKey: ["jobs", "summary"],
     queryFn: api.jobSummary,
-    enabled: !!accessToken,
+    enabled: ready,
     refetchInterval: 30_000,
   });
   const awaiting = jobs.data?.awaiting_my_approval ?? 0;
   const alerts = useQuery({
     queryKey: ["alerts", "summary"],
     queryFn: api.alertSummary,
-    enabled: !!accessToken,
+    enabled: ready,
     refetchInterval: 60_000,
   });
   const badge = navBadge(alerts.data);
   // The map uses the whole width of the window.
-  const wide = useLocation().pathname.startsWith("/topology");
+  const path = useLocation().pathname;
+  const wide = path.startsWith("/topology");
 
   if (!accessToken) return <Navigate to="/login" replace />;
+  // A temporary password: nothing else until the user has set their own.
+  if (me.data?.must_change_password && path !== "/account") return <Navigate to="/account" replace />;
 
   return (
     <div className="min-h-screen">
@@ -75,6 +80,11 @@ export function Layout() {
             <NavLink to="/credentials" className={({ isActive }) => (isActive ? "underline" : "")}>
               Credentials
             </NavLink>
+            {me.data?.role === "admin" && (
+              <NavLink to="/users" className={({ isActive }) => (isActive ? "underline" : "")}>
+                Users
+              </NavLink>
+            )}
             {canReadAudit(me.data?.role) && (
               <NavLink to="/audit" className={({ isActive }) => (isActive ? "underline" : "")}>
                 Audit
@@ -84,9 +94,9 @@ export function Layout() {
         </div>
         <div className="flex items-center gap-4 text-sm">
           {me.data && (
-            <span>
+            <Link to="/account" className="hover:underline" title="My account and password">
               {me.data.username} <span className="text-slate-400">({me.data.role})</span>
-            </span>
+            </Link>
           )}
           <button onClick={logout} className="rounded bg-slate-700 px-3 py-1 hover:bg-slate-600">
             Logout

@@ -192,9 +192,9 @@ async def test_topology_positions(client, admin_headers):
     await client.post(
         "/api/v1/auth/users",
         headers=admin_headers,
-        json={"username": "viewer", "password": "viewer-pass-123", "role": "viewer"},
+        json={"username": "viewer", "password": "Blue-heron-4417", "role": "viewer"},
     )
-    viewer = await login(client, "viewer", "viewer-pass-123")
+    viewer = await login(client, "viewer", "Blue-heron-4417")
     assert (await client.get("/api/v1/topology", headers=viewer)).status_code == 200
     assert (
         await client.put("/api/v1/topology/positions", json=body, headers=viewer)

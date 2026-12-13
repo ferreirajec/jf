@@ -36,12 +36,17 @@ git clone https://github.com/ferreirajec/jf && cd jf
 git checkout feature/fase2-migracoes-logging   # ou master, depois do merge
 cp .env.example .env    # altere SECRET_KEY e FIRST_ADMIN_PASSWORD
 make up                 # ou: docker compose up -d --build
-make smoke              # teste automático contra a stack
+NEW_ADMIN_PASSWORD='uma-password-nova-sua' make smoke   # teste automático contra a stack
 ```
+
+No primeiro login o `admin` tem de trocar a password do `.env` (ver *Utilizadores*). O smoke
+test faz essa troca quando recebe `NEW_ADMIN_PASSWORD`. Depois disso, use a password nova como
+`ADMIN_PASSWORD`.
 
 Depois abra:
 
-- Aplicação: http://localhost:8080 (login com `admin` e o `FIRST_ADMIN_PASSWORD` do `.env`)
+- Aplicação: http://localhost:8080 (login com `admin` e o `FIRST_ADMIN_PASSWORD` do `.env`;
+  a aplicação pede logo uma password nova)
 - API interativa (Swagger): http://localhost:8000/api/v1/docs. Use **Authorize** com o mesmo
   utilizador para experimentar os endpoints.
 - Logs: `make logs`
@@ -59,6 +64,7 @@ cat > backend/.env <<'ENV'
 SECRET_KEY=uma-chave-de-desenvolvimento-com-32-caracteres-ou-mais
 DATABASE_URL=sqlite+aiosqlite:///./dev.db
 FIRST_ADMIN_PASSWORD=admin-dev-123
+FIRST_ADMIN_MUST_CHANGE_PASSWORD=false
 LOG_FORMAT=console
 ENV
 make backend-dev        # aplica as migrações e arranca em http://localhost:8000
@@ -452,6 +458,42 @@ de teste, e a lista mostra a última mensagem enviada ou o último erro.
   O URL do webhook costuma levar um token, por isso fica cifrado na base de dados. A API devolve
   só o host.
 
+## Utilizadores
+
+Os utilizadores são locais: ficam na base de dados do DCM, com a password guardada em bcrypt.
+Os administradores gerem-nos no menu **Users**:
+
+- **Criar:** com papel e password. Por omissão a password é *temporária*: no primeiro login a
+  pessoa só pode escolher a sua, e o resto da aplicação fica bloqueado até lá. Para contas de
+  serviço (scripts, papel `automation`), desmarque essa opção.
+- **Mudar o papel, desativar ou reativar.** Os utilizadores não se apagam: desativados, deixam
+  de entrar e a auditoria continua a mostrar o nome. O último admin ativo não pode ser
+  desativado nem despromovido, e ninguém se pode desativar a si próprio.
+- **Repor a password** (esquecida): uma temporária, a trocar no login seguinte.
+- **Desbloquear e terminar sessões.** Depois de `LOGIN_MAX_FAILURES` falhas seguidas (5), a
+  conta fica bloqueada `LOGIN_LOCKOUT_MINUTES` (15). A resposta ao login é sempre a mesma, não
+  diz se o utilizador existe nem se está bloqueado. **Sign out** termina todas as sessões
+  (por exemplo, num portátil perdido).
+
+Cada pessoa muda a sua password clicando no nome, no canto superior direito (*My account*).
+
+**Regras das passwords:**
+- pelo menos `PASSWORD_MIN_LENGTH` caracteres (12);
+- não pode conter o nome de utilizador;
+- não pode ser só algarismos;
+- não pode ser uma palavra comum (`Password123!`, `Welcome2026`, …).
+
+Uma frase funciona bem.
+
+**Sessões:** mudar a password, mudar o papel, desativar ou repor a password termina logo
+todas as sessões desse utilizador. Os tokens antigos deixam de funcionar sem esperar que
+expirem.
+
+**Primeiro arranque:** o admin criado com `FIRST_ADMIN_PASSWORD` tem de a trocar no primeiro
+login (`FIRST_ADMIN_MUST_CHANGE_PASSWORD=true`).
+
+Tudo isto fica na auditoria, com as passwords mascaradas.
+
 ## Auditoria
 
 Todas as alterações feitas pela API ou pela interface ficam registadas na tabela
@@ -769,7 +811,10 @@ scripts/    smoke-test.sh
 | POST | `/api/v1/auth/login` | público |
 | POST | `/api/v1/auth/refresh` | público (refresh token) |
 | GET | `/api/v1/auth/me` | autenticado |
-| POST | `/api/v1/auth/users` | admin |
+| POST | `/api/v1/auth/password` (a própria: `current_password`, `new_password`; devolve tokens novos) | autenticado |
+| GET/POST | `/api/v1/auth/users` | admin |
+| PATCH | `/api/v1/auth/users/{id}` (`full_name`, `role`, `is_active`) | admin |
+| POST | `/api/v1/auth/users/{id}/password`, `/auth/users/{id}/unlock`, `/auth/users/{id}/sign-out` | admin |
 | GET | `/api/v1/devices` | autenticado (filtros: `search`, `vendor`, `device_type`, `status`, `health`) |
 | GET | `/api/v1/devices/health-summary`, `/devices/{id}/health` | autenticado |
 | GET | `/api/v1/devices/ssh-platforms`, `/devices/api-platforms` | autenticado |
@@ -817,5 +862,5 @@ scripts/    smoke-test.sh
 8. ~~Provisionamento de storage (NetApp ONTAP)~~
 9. ~~Alertas e notificações (e-mail, Teams, Slack)~~
 9b. ~~SAN Fibre Channel (Brocade, Cisco MDS): portas, logins, zoning, redundância de fabric~~
-10. ~~Auditoria e verificação das host keys SSH; credenciais no HashiCorp Vault~~; LDAP/OIDC
+10. ~~Auditoria e verificação das host keys SSH; credenciais no HashiCorp Vault; gestão de utilizadores locais~~ (LDAP/OIDC fica para mais tarde)
 11. HTTPS, Helm, Prometheus/Grafana

@@ -25,6 +25,28 @@ TOKEN=$(curl -fsS -X POST "$API/auth/login" \
   python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
 echo "  OK"
 
+# A fresh installation: the admin must replace the .env password first. With
+# NEW_ADMIN_PASSWORD the smoke test does it (and checks the old token stops working).
+MUST=$(curl -fsS "$API/auth/me" -H "Authorization: Bearer $TOKEN" |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["must_change_password"])')
+if [ "$MUST" = True ]; then
+  if [ -z "${NEW_ADMIN_PASSWORD:-}" ]; then
+    echo "  the admin must change the password first: log in to the web UI, or set NEW_ADMIN_PASSWORD" >&2
+    exit 1
+  fi
+  echo "Forced password change of $ADMIN_USER:"
+  OLD=$TOKEN
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$API/devices" -H "Authorization: Bearer $OLD")" = 403 ]
+  TOKEN=$(ADMIN_PASSWORD="$ADMIN_PASSWORD" NEW_ADMIN_PASSWORD="$NEW_ADMIN_PASSWORD" python3 -c '
+import json, os
+print(json.dumps({"current_password": os.environ["ADMIN_PASSWORD"], "new_password": os.environ["NEW_ADMIN_PASSWORD"]}))' |
+    curl -sS -X POST "$API/auth/password" -H "Authorization: Bearer $OLD" -H 'Content-Type: application/json' -d @- |
+    python3 -c 'import json,sys; r=json.load(sys.stdin); "access_token" in r or sys.exit("  NEW_ADMIN_PASSWORD refused: %s" % r.get("detail")); print(r["access_token"])')
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$API/auth/me" -H "Authorization: Bearer $OLD")" = 401 ]
+  ADMIN_PASSWORD=$NEW_ADMIN_PASSWORD
+  echo "  OK (the old session ended)"
+fi
+
 HOST="smoke-$(date +%s)"
 echo "Create device $HOST:"
 ID=$(curl -fsS -X POST "$API/devices" -H "Authorization: Bearer $TOKEN" \

@@ -13,7 +13,22 @@ export interface User {
   full_name: string | null;
   role: Role;
   is_active: boolean;
+  must_change_password: boolean;
+  locked_until: string | null;
+  last_login_at: string | null;
+  password_changed_at: string | null;
+  created_at: string | null;
 }
+
+export interface UserCreate {
+  username: string;
+  full_name?: string;
+  password: string;
+  role: Role;
+  must_change_password: boolean;
+}
+
+export type UserUpdate = Partial<Pick<User, "full_name" | "role" | "is_active">>;
 
 export interface TokenPair {
   access_token: string;

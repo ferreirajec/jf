@@ -120,8 +120,8 @@ async def test_viewer_cannot_manage_credentials(client, admin_headers):
     await client.post(
         "/api/v1/auth/users",
         headers=admin_headers,
-        json={"username": "viewer1", "password": "viewer-password-1", "role": "viewer"},
+        json={"username": "viewer1", "password": "Blue-heron-4417", "role": "viewer"},
     )
-    viewer = await login(client, "viewer1", "viewer-password-1")
+    viewer = await login(client, "viewer1", "Blue-heron-4417")
     r = await client.post("/api/v1/credentials", headers=viewer, json=V2C)
     assert r.status_code == 403

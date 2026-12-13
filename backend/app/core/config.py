@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     access_token_minutes: int = 15
     refresh_token_days: int = 7
 
+    # Local users
+    password_min_length: int = Field(default=12, ge=8)
+    login_max_failures: int = 5  # failed logins in a row before the account is locked; 0: never
+    login_lockout_minutes: int = 15
+
     database_url: str = "postgresql+asyncpg://dcm:dcm@localhost:5432/dcm"
     redis_url: str = "redis://localhost:6379/0"
 
@@ -81,6 +86,7 @@ class Settings(BaseSettings):
     # Initial admin, created on startup when no user exists yet.
     first_admin_username: str = "admin"
     first_admin_password: str | None = None
+    first_admin_must_change_password: bool = True  # the .env password is only a first one
 
 
 @lru_cache

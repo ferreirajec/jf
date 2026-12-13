@@ -87,6 +87,7 @@ jobs:
           scripts/smoke-test.sh
         env:
           ADMIN_PASSWORD: change-me-now
+          NEW_ADMIN_PASSWORD: Smoke-test-owl-7731
           SNMP_PORT: "1161"
           SNMP_COMMUNITY: cisco-switch
           # tests/sshsim.py: cisco_ios on 2200 (asks for the enable secret)

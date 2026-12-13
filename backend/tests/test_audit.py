@@ -16,10 +16,10 @@ async def _user(client, headers, username, role):
     r = await client.post(
         "/api/v1/auth/users",
         headers=headers,
-        json={"username": username, "password": f"{username}-pass-123", "role": role},
+        json={"username": username, "password": "Blue-heron-4417", "role": role},
     )
     assert r.status_code == 201, r.text
-    return await login(client, username, f"{username}-pass-123")
+    return await login(client, username, "Blue-heron-4417")
 
 
 async def _events(client, headers, **params):
