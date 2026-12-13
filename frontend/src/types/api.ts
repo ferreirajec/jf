@@ -1160,3 +1160,61 @@ export interface HciOverview {
   hosts: HciHost[];
   datastores: HciDatastore[];
 }
+
+// --- data center diagram -------------------------------------------------------------------
+
+export type DcLayer = "network" | "compute" | "san" | "storage";
+export type DcStatus = "ok" | "warning" | "error" | "down" | "unknown";
+export type DcEdgeKind = "ethernet" | "fc" | "storage";
+
+export interface DcLink {
+  source_port: string | null;
+  target_port: string | null;
+  detail: string | null;
+  status: "ok" | "down" | "one-end";
+}
+
+export interface DcEdge {
+  id: string;
+  source: string;
+  target: string;
+  kind: DcEdgeKind;
+  links: DcLink[];
+}
+
+export interface DcNode {
+  id: string;
+  layer: DcLayer;
+  kind: "device" | "host" | "server" | "hci-node" | "external";
+  label: string;
+  group: string | null;
+  device_id: number | null;
+  compute_host_id: number | null;
+  management_ip: string | null;
+  vendor: string | null;
+  model: string | null;
+  device_type: string | null;
+  status: DcStatus;
+  lines: string[];
+  x: number | null;
+  y: number | null;
+}
+
+export interface DcGroup {
+  id: string;
+  layer: DcLayer;
+  label: string;
+  kind: "cluster" | "hci-cluster" | "fabric";
+  detail: string | null;
+  status: DcStatus;
+  x: number | null;
+  y: number | null;
+}
+
+export interface Datacenter {
+  nodes: DcNode[];
+  groups: DcGroup[];
+  edges: DcEdge[];
+  sites: string[];
+  counts: Record<string, number>;
+}

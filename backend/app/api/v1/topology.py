@@ -1,10 +1,18 @@
+from dataclasses import asdict
+from typing import Literal
+
 from fastapi import APIRouter, Response, status
 from sqlalchemy import delete, select
 
 from app.api.deps import CurrentUser, DbSession, require_roles
+from app.datacenter import POSITION_PREFIX, build_datacenter
 from app.models import TopologyPosition
 from app.models.user import Role
 from app.schemas.topology import (
+    DatacenterOut,
+    DcEdgeOut,
+    DcGroupOut,
+    DcNodeOut,
     PositionsIn,
     TopologyEdgeOut,
     TopologyLinkOut,
@@ -75,6 +83,29 @@ async def get_topology(
     )
 
 
+@router.get("/datacenter", response_model=DatacenterOut)
+async def get_datacenter(db: DbSession, _: CurrentUser, site: str | None = None) -> DatacenterOut:
+    """Network, compute (hosts by cluster, SimpliVity nodes), SAN and storage on one map,
+    with the cables between the layers."""
+    dc = await build_datacenter(db, site=site or None)
+    return DatacenterOut(
+        nodes=[DcNodeOut(**asdict(n)) for n in dc.nodes],
+        groups=[DcGroupOut(**asdict(g)) for g in dc.groups],
+        edges=[
+            DcEdgeOut(
+                id=e.id,
+                source=e.source,
+                target=e.target,
+                kind=e.kind,
+                links=[asdict(link) for link in e.links],
+            )
+            for e in dc.edges
+        ],
+        sites=dc.sites,
+        counts=dc.counts,
+    )
+
+
 @router.put("/positions", status_code=status.HTTP_204_NO_CONTENT, dependencies=[can_arrange])
 async def save_positions(db: DbSession, body: PositionsIn) -> Response:
     wanted = {p.key: p for p in body.positions}
@@ -93,7 +124,15 @@ async def save_positions(db: DbSession, body: PositionsIn) -> Response:
 
 
 @router.delete("/positions", status_code=status.HTTP_204_NO_CONTENT, dependencies=[can_arrange])
-async def reset_positions(db: DbSession) -> Response:
-    await db.execute(delete(TopologyPosition))
+async def reset_positions(
+    db: DbSession, map: Literal["network", "datacenter"] | None = None
+) -> Response:
+    """Forget the saved layout of one map, or of both."""
+    query = delete(TopologyPosition)
+    if map == "datacenter":
+        query = query.where(TopologyPosition.key.startswith(POSITION_PREFIX))
+    elif map == "network":
+        query = query.where(~TopologyPosition.key.startswith(POSITION_PREFIX))
+    await db.execute(query)
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

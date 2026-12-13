@@ -408,6 +408,10 @@ if [ -n "${VAULT_SSH_PATH:-}" ] && [ -n "${SSH_HOST:-}" ]; then
   echo "  OK"
 fi
 
+echo "Data center diagram:"
+curl -fsS "$API/topology/datacenter" -H "Authorization: Bearer $TOKEN" |
+  python3 -c 'import json,sys; d=json.load(sys.stdin); c=d["counts"]; print("  ", ", ".join(f"{k} {v}" for k, v in sorted(c.items())), "-", len(d["groups"]), "group(s)"); assert {"nodes", "groups", "edges", "counts"} <= set(d)'
+
 echo "Audit trail:"
 curl -fsS "$API/audit?target_type=devices&action=create_device&limit=5" -H "Authorization: Bearer $TOKEN" |
   python3 -c 'import json,sys; a=json.load(sys.stdin); print("  device creations recorded:", a["total"]); assert a["total"] >= 1 and a["items"][0]["username"]'

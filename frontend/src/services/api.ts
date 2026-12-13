@@ -56,6 +56,7 @@ import type {
   Page,
   TokenPair,
   Topology,
+  Datacenter,
   UpgradeJobCreate,
   User,
   StorageJobCreate,
@@ -196,7 +197,10 @@ export const api = {
   },
   saveTopologyPositions: (positions: { key: string; x: number; y: number }[]) =>
     request<void>("/topology/positions", { method: "PUT", body: JSON.stringify({ positions }) }),
-  resetTopologyPositions: () => request<void>("/topology/positions", { method: "DELETE" }),
+  resetTopologyPositions: (map?: "network" | "datacenter") =>
+    request<void>(`/topology/positions${map ? `?map=${map}` : ""}`, { method: "DELETE" }),
+  datacenter: (site?: string) =>
+    request<Datacenter>(`/topology/datacenter${site ? `?site=${encodeURIComponent(site)}` : ""}`),
 
   listCredentials: () => request<Credential[]>("/credentials"),
   vaultStatus: () => request<VaultStatus>("/vault/status"),
