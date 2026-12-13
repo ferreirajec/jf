@@ -90,7 +90,12 @@ export function layoutDatacenter(dc: Datacenter, ignoreSaved = false): Layout {
   for (const n of dc.nodes) if (n.group) members.set(n.group, [...(members.get(n.group) ?? []), n]);
 
   // breakBefore: start a new row (unmanaged neighbours go under the inventory's devices).
-  type Item = { w: number; h: number; place: (x: number, y: number) => void; breakBefore?: boolean };
+  type Item = {
+    w: number;
+    h: number;
+    place: (x: number, y: number) => void;
+    breakBefore?: boolean;
+  };
   const layout: Layout = { groups: {}, nodes: {}, lanes: [] };
   const rowsByLayer: { layer: DcLayer; label: string; rows: Item[][] }[] = [];
 
@@ -160,7 +165,16 @@ export function layoutDatacenter(dc: Datacenter, ignoreSaved = false): Layout {
       y += h + GAP * 2;
     }
     const height = y - top - GAP * 2;
-    layout.lanes.push({ layer, label, box: { x: 0, y: top - GAP, w: LANE_LABEL + widest + GAP, h: height + GAP * 2 } });
+    layout.lanes.push({
+      layer,
+      label,
+      box: {
+        x: 0,
+        y: top - GAP,
+        w: LANE_LABEL + widest + GAP,
+        h: height + GAP * 2,
+      },
+    });
     y += LANE_GAP;
   }
 
@@ -264,5 +278,46 @@ export function groupOf(dc: Datacenter, id: string | null): DcGroup | undefined 
 export function edgeVlans(e: DcEdge): string[] {
   const out: string[] = [];
   for (const l of e.links) for (const v of l.vlans ?? []) if (!out.includes(v)) out.push(v);
+  return out;
+}
+
+/**
+ * Where each cable meets its box: the cables leaving one side of a box (top or bottom) are
+ * spread along it, ordered by where their other end is, so they leave side by side like
+ * ports and do not cross right at the box. Returns `${edgeId}|${nodeId}` -> sideways shift,
+ * and the cable's place on that side (to stagger the port names).
+ */
+export function spreadEnds(
+  edges: Pick<DcEdge, "id" | "source" | "target">[],
+  pos: Map<string, { x: number; y: number }>,
+  width = NODE_W - 40,
+  gap = 26,
+): Map<string, { shift: number; rank: number }> {
+  const sides = new Map<string, { edge: string; other: number }[]>();
+  for (const e of edges) {
+    const flip = (pos.get(e.source)?.y ?? 0) > (pos.get(e.target)?.y ?? 0);
+    const [upper, lower] = flip ? [e.target, e.source] : [e.source, e.target];
+    for (const [node, side, other] of [
+      [upper, "bottom", lower],
+      [lower, "top", upper],
+    ] as const) {
+      const key = `${node}|${side}`;
+      const list = sides.get(key) ?? [];
+      list.push({ edge: e.id, other: pos.get(other)?.x ?? 0 });
+      sides.set(key, list);
+    }
+  }
+  const out = new Map<string, { shift: number; rank: number }>();
+  for (const [key, list] of sides) {
+    const node = key.slice(0, key.lastIndexOf("|"));
+    list.sort((a, b) => a.other - b.other || a.edge.localeCompare(b.edge));
+    const step = list.length > 1 ? Math.min(gap, width / (list.length - 1)) : 0;
+    list.forEach((item, i) =>
+      out.set(`${item.edge}|${node}`, {
+        shift: (i - (list.length - 1) / 2) * step,
+        rank: i,
+      }),
+    );
+  }
   return out;
 }

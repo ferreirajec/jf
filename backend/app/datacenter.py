@@ -37,7 +37,7 @@ from app.models import (
     StorageSvm,
     TopologyPosition,
 )
-from app.netnames import short_name
+from app.netnames import normalize_port, short_name
 from app.san.service import SUFFIX, fabric_key, fabrics
 from app.topology import build_topology, device_key
 
@@ -201,6 +201,24 @@ def _annotate_port(node: DcNode, c: connections.Connection) -> None:
         port["switch_port"] = ", ".join(dict.fromkeys(ports)) or None
     if c.status == "down":
         port["status"] = "down"
+
+
+def _take_same_cable(
+    edges: dict, host: str, switch: str, host_port: str | None, switch_port: str | None
+) -> str | None:
+    """The cable a switch reported by LLDP/CDP that the host also reports: taken off the
+    network map's edge (the host's view, with VLANs, replaces it). Returns how the switch saw
+    it (e.g. "LLDP"), for the detail."""
+    want = {normalize_port(host_port), normalize_port(switch_port)}
+    for key in [k for k in edges if k[0] == "ethernet" and {k[1], k[2]} == {host, switch}]:
+        de = edges[key]
+        for link in de.links:
+            if {normalize_port(link.source_port), normalize_port(link.target_port)} == want:
+                de.links.remove(link)
+                if not de.links:
+                    del edges[key]
+                return f"seen by switch ({link.detail})" if link.detail else "seen by switch"
+    return None
 
 
 def _gb(n: int | None) -> str:
@@ -427,9 +445,10 @@ async def build_datacenter(db: AsyncSession, site: str | None = None) -> Datacen
         a, b = place(e.source), place(e.target)
         if a is None or b is None or a == b:
             continue
-        fc = all("fc" in link.protocols for link in e.links)
-        de = edge(a, b, "fc" if fc else "ethernet")
         for link in e.links:
+            # FC ISLs and Ethernet (e.g. the management port) between the same switches are
+            # different cables: each goes on the edge of its kind.
+            de = edge(a, b, "fc" if "fc" in link.protocols else "ethernet")
             sp, tp = link.source_port, link.target_port
             if de.source != a:
                 sp, tp = tp, sp
@@ -463,13 +482,16 @@ async def build_datacenter(db: AsyncSession, site: str | None = None) -> Datacen
             if source is None:
                 continue
             kind = "fc" if c.kind == "san" else "iscsi" if "iscsi" in c.roles else "ethernet"
+            seen_by_switch = _take_same_cable(
+                edges, source, target.id, c.source_port, c.target_port
+            )
             de = edge(source, target.id, kind)
             host_first = de.source == source
             de.links.append(
                 DcLink(
                     c.source_port if host_first else c.target_port,
                     c.target_port if host_first else c.source_port,
-                    c.source_detail,
+                    " · ".join(x for x in (c.source_detail, seen_by_switch) if x) or None,
                     status,
                     vlans=list(c.vlans),
                     roles=list(c.roles),
@@ -516,12 +538,12 @@ async def build_datacenter(db: AsyncSession, site: str | None = None) -> Datacen
 
     # --- storage array target ports to the SAN switches ---------------------------------
     arrays = [n for n in nodes.values() if n.layer == "storage" and n.device_id]
-    by_wwpn: dict[str, DcNode] = {}  # array FC target ports (ONTAP FC LIFs)
+    by_wwpn: dict[str, tuple[DcNode, dict]] = {}  # array FC target ports (ONTAP FC LIFs)
     for svm in await db.scalars(select(StorageSvm)):
         array = nodes.get(device_key(svm.device_id))
         for lif in svm.interfaces or ():
             if array is not None and lif.get("kind") == "fc" and lif.get("wwpn"):
-                by_wwpn[lif["wwpn"]] = array
+                by_wwpn[lif["wwpn"]] = (array, lif)
     fabric_names = {f.key: f.name for f in await fabrics(db)}
     for login in await db.scalars(select(SanLogin)):
         if "target" not in (login.kind or "") or login.device_id not in in_site:
@@ -531,24 +553,36 @@ async def build_datacenter(db: AsyncSession, site: str | None = None) -> Datacen
             continue
         name = SUFFIX.sub("", login.alias) if login.alias else (login.symbolic or "")
         key = short_name(name) or ""
-        array = by_wwpn.get(login.wwpn or "") or next(
-            (
-                a
-                for a in arrays
-                if key
-                and (
-                    short_name(a.label) == key
-                    or key.startswith(short_name(a.label) or "\0")
-                    or (short_name(a.label) or "").startswith(key)
-                )
-            ),
-            None,
+        found = by_wwpn.get(login.wwpn or "")
+        array = (
+            found[0]
+            if found
+            else next(
+                (
+                    a
+                    for a in arrays
+                    if key
+                    and (
+                        short_name(a.label) == key
+                        or key.startswith(short_name(a.label) or "\0")
+                        or (short_name(a.label) or "").startswith(key)
+                    )
+                ),
+                None,
+            )
         )
         if array is None:
             continue
         de = edge(switch.id, array.id, "fc")
         fabric = fabric_names.get(fabric_key(login.fabric, login.device_id))
-        link = DcLink(login.port, login.wwpn, f"fabric {fabric}" if fabric else None)
+        if found:
+            # The array's own name for the port (node and port, e.g. ontap-01 0e) and the LIF.
+            lif = found[1]
+            array_port = " ".join(x for x in (lif.get("node"), lif.get("port")) if x) or login.wwpn
+            detail = [f"fabric {fabric}" if fabric else None, f"LIF {lif.get('name')}", login.wwpn]
+        else:
+            array_port, detail = login.wwpn, [f"fabric {fabric}" if fabric else None]
+        link = DcLink(login.port, array_port, " · ".join(x for x in detail if x) or None)
         if de.source != switch.id:
             link.source_port, link.target_port = link.target_port, link.source_port
         de.links.append(link)

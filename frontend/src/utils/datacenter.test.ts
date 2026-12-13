@@ -9,6 +9,7 @@ import {
   filterDatacenter,
   layoutDatacenter,
   linksOf,
+  spreadEnds,
   vlanText,
 } from "./datacenter";
 
@@ -170,5 +171,26 @@ describe("iSCSI and VLANs", () => {
     const rows = linksOf(withIscsi, "h2");
     expect(rows[0]).toMatchObject({ kind: "iscsi", mine: "vmnic4", theirs: "Eth1/7", vlans: ["30"], roles: ["iscsi"] });
     expect(linksOf(withIscsi, "h1").every((r) => Array.isArray(r.vlans))).toBe(true);
+  });
+});
+
+describe("spreadEnds", () => {
+  it("spreads the cables of one side of a box, ordered by their other end", () => {
+    const pos = new Map([
+      ["leaf", { x: 500, y: 0 }],
+      ["h1", { x: 100, y: 300 }],
+      ["h2", { x: 900, y: 300 }],
+    ]);
+    const edges = [
+      { id: "e2", source: "leaf", target: "h2" },
+      { id: "e1", source: "h1", target: "leaf" }, // drawn downwards from the leaf
+      { id: "e3", source: "leaf", target: "h1" },
+    ];
+    const s = new Map([...spreadEnds(edges, pos)].map(([k, v]) => [k, v.shift]));
+    // three cables under the leaf: the two to h1 on the left, the one to h2 on the right
+    expect([s.get("e1|leaf"), s.get("e3|leaf"), s.get("e2|leaf")]).toEqual([-26, 0, 26]);
+    expect(s.get("e2|h2")).toBe(0); // alone on top of h2
+    expect([s.get("e1|h1"), s.get("e3|h1")]).toEqual([-13, 13]);
+    expect(spreadEnds(edges, pos).get("e2|leaf")?.rank).toBe(2);
   });
 });

@@ -1,17 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Background,
-  Controls,
-  MiniMap,
-  ReactFlow,
-  useNodesState,
-  useReactFlow,
-  type Edge,
-  type Node,
-} from "@xyflow/react";
+import { Background, Controls, MiniMap, ReactFlow, useNodesState, useReactFlow, type Node } from "@xyflow/react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../services/api";
+import { DcEdgeLine, type DcFlowEdge } from "../topology/DcEdge";
 import {
   DcGroupBox,
   DcNodeCard,
@@ -35,12 +27,14 @@ import {
   layoutDatacenter,
   linkLabel,
   linksOf,
+  spreadEnds,
   vlanText,
 } from "../utils/datacenter";
 
 const nodeTypes = { dc: DcNodeCard, dcgroup: DcGroupBox, lane: LaneNode };
 const ARRANGERS: Role[] = ["admin", "operator", "network-engineer", "storage-engineer"];
 const PREFIX = "dc:";
+const edgeTypes = { dcedge: DcEdgeLine };
 
 type AnyNode = DcFlowNode | DcGroupFlowNode | LaneFlowNode;
 type Selection = { kind: "node" | "group" | "edge"; id: string } | null;
@@ -53,7 +47,10 @@ function toFlow(dc: Datacenter, ignoreSaved: boolean): AnyNode[] {
     position: { x: l.box.x, y: l.box.y },
     width: l.box.w,
     height: l.box.h,
-    data: { label: l.label, count: dc.nodes.filter((n) => n.layer === l.layer).length },
+    data: {
+      label: l.label,
+      count: dc.nodes.filter((n) => n.layer === l.layer).length,
+    },
     draggable: false,
     selectable: false,
     zIndex: -2,
@@ -97,7 +94,10 @@ export function DatacenterDiagram() {
 
   const me = useQuery({ queryKey: ["me"], queryFn: api.me });
   const canArrange = !!me.data && ARRANGERS.includes(me.data.role);
-  const query = useQuery({ queryKey: ["topology", "datacenter", site], queryFn: () => api.datacenter(site) });
+  const query = useQuery({
+    queryKey: ["topology", "datacenter", site],
+    queryFn: () => api.datacenter(site),
+  });
   const data = useMemo(
     () => (query.data ? filterDatacenter(query.data, layers, external, kinds) : undefined),
     [query.data, layers, external, kinds],
@@ -114,14 +114,23 @@ export function DatacenterDiagram() {
   const boxes = useMemo(() => (data ? { ...data, edges: [] } : undefined), [query.data, layers, external]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => place(false), [boxes]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const edges: Edge[] = useMemo(() => {
+  const edges: DcFlowEdge[] = useMemo(() => {
     if (!data) return [];
     // Where everything is now (dragging included), to run each edge downwards.
     const pos = new Map<string, { x: number; y: number }>();
     for (const n of nodes) {
       const parent = n.parentId ? nodes.find((p) => p.id === n.parentId) : undefined;
-      pos.set(n.id, parent ? { x: parent.position.x + n.position.x, y: parent.position.y + n.position.y } : n.position);
+      pos.set(
+        n.id,
+        parent
+          ? {
+              x: parent.position.x + n.position.x,
+              y: parent.position.y + n.position.y,
+            }
+          : n.position,
+      );
     }
+    const shifts = spreadEnds(data.edges, pos);
     return data.edges.map((e) => {
       const flip = (pos.get(e.source)?.y ?? 0) > (pos.get(e.target)?.y ?? 0);
       const status = edgeStatus(e);
@@ -130,23 +139,21 @@ export function DatacenterDiagram() {
         id: e.id,
         source: flip ? e.target : e.source,
         target: flip ? e.source : e.target,
-        label: portLabels
-          ? edgeLabel(flip ? swap(e) : e)
-          : e.kind === "iscsi"
-            ? [vlanText(edgeVlans(e), 2), e.links.length > 1 ? `×${e.links.length}` : ""].filter(Boolean).join(" ") ||
-              undefined
-            : e.links.length > 1
-              ? `×${e.links.length}`
-              : undefined,
-        labelStyle: { fontSize: 10, fill: "#475569" },
-        labelBgStyle: { fill: "#f8fafc" },
+        type: "dcedge",
+        data: {
+          ...edgeData(e, flip, portLabels),
+          ...ends(
+            shifts.get(`${e.id}|${flip ? e.target : e.source}`),
+            shifts.get(`${e.id}|${flip ? e.source : e.target}`),
+          ),
+        },
         zIndex: 1,
         style: {
-          stroke: chosen ? "#0284c7" : status === "down" ? "#dc2626" : EDGE_COLOR[e.kind],
+          stroke: chosen ? "#f59e0b" : status === "down" ? "#dc2626" : EDGE_COLOR[e.kind],
           strokeWidth: 1 + Math.min(e.links.length, 4) * 0.6,
           strokeDasharray: status === "ok" ? (e.kind === "storage" ? "2 3" : undefined) : "6 4",
         },
-      } satisfies Edge;
+      } satisfies DcFlowEdge;
     });
   }, [data, nodes, portLabels, selection]);
 
@@ -155,7 +162,11 @@ export function DatacenterDiagram() {
       api.saveTopologyPositions(
         nodes
           .filter((n) => n.type !== "lane")
-          .map((n) => ({ key: PREFIX + n.id, x: Math.round(n.position.x), y: Math.round(n.position.y) })),
+          .map((n) => ({
+            key: PREFIX + n.id,
+            x: Math.round(n.position.x),
+            y: Math.round(n.position.y),
+          })),
       ),
     onSuccess: () => {
       setDirty(false);
@@ -193,8 +204,8 @@ export function DatacenterDiagram() {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-slate-500">
-          {counts.network ?? 0} network · {counts.compute ?? 0} compute ({counts.vms ?? 0} VMs) · {counts.san ?? 0} SAN ·{" "}
-          {counts.storage ?? 0} storage · {counts.links ?? 0} links
+          {counts.network ?? 0} network · {counts.compute ?? 0} compute ({counts.vms ?? 0} VMs) · {counts.san ?? 0} SAN
+          · {counts.storage ?? 0} storage · {counts.links ?? 0} links
         </p>
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <label className="flex items-center gap-1">
@@ -273,10 +284,15 @@ export function DatacenterDiagram() {
             nodes={nodes}
             edges={edges}
             nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
             onNodesChange={onNodesChange}
             onNodeDragStop={() => setDirty(true)}
             onNodeClick={(_, n) =>
-              n.type !== "lane" && setSelection({ kind: n.type === "dcgroup" ? "group" : "node", id: n.id })
+              n.type !== "lane" &&
+              setSelection({
+                kind: n.type === "dcgroup" ? "group" : "node",
+                id: n.id,
+              })
             }
             onNodeDoubleClick={(_, n) => {
               const d = n.type === "dc" ? (n as DcFlowNode).data.node : undefined;
@@ -314,13 +330,19 @@ export function DatacenterDiagram() {
           )}
         </div>
 
-        <aside className={`${selNode?.ports?.length ? "w-[26rem]" : "w-80"} shrink-0 space-y-3 overflow-y-auto rounded-lg bg-white p-4 text-sm shadow`} aria-label="Details">
+        <aside
+          className={`${selNode?.ports?.length ? "w-[26rem]" : "w-80"} shrink-0 space-y-3 overflow-y-auto rounded-lg bg-white p-4 text-sm shadow`}
+          aria-label="Details"
+        >
           {!selection && <Legend />}
           {selNode && data && (
             <>
               <h2 className="font-medium">{selNode.label}</h2>
               <p className="flex items-center gap-1.5">
-                <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: STATUS_COLOR[selNode.status] }} />
+                <span
+                  className="inline-block h-2.5 w-2.5 rounded-full"
+                  style={{ background: STATUS_COLOR[selNode.status] }}
+                />
                 {selNode.status} · {selNode.layer}
                 {groupOf(data, selNode.group) && ` · ${groupOf(data, selNode.group)?.label}`}
               </p>
@@ -369,8 +391,47 @@ export function DatacenterDiagram() {
   );
 }
 
+/** What an edge shows: with port labels, each port by its end of a single cable (and the
+ * VLANs in the middle); otherwise the VLANs of iSCSI links and the number of cables. */
+function edgeData(
+  e: DcEdge,
+  flip: boolean,
+  portLabels: boolean,
+): Pick<NonNullable<DcFlowEdge["data"]>, "label" | "ends"> {
+  const shown = flip ? swap(e) : e;
+  const count = e.links.length > 1 ? `×${e.links.length}` : "";
+  const vlans = vlanText(edgeVlans(e), portLabels ? 4 : 2);
+  if (portLabels && e.links.length === 1) {
+    // The VLANs go by the lower end (the host's NIC, under its switch), not in the middle,
+    // where the cables of one host cross.
+    const [l] = shown.links;
+    const lower = [l.target_port, vlanText(l.vlans, 2)].filter(Boolean).join(" · ");
+    return { ends: [l.source_port, lower || null] };
+  }
+  if (portLabels) return { label: [edgeLabel(shown), vlans].filter(Boolean).join(" · ") };
+  return {
+    label: (e.kind === "iscsi" ? [vlans, count] : [count]).filter(Boolean).join(" ") || undefined,
+  };
+}
+
+function ends(source?: { shift: number; rank: number }, target?: { shift: number; rank: number }) {
+  return {
+    sourceShift: source?.shift ?? 0,
+    targetShift: target?.shift ?? 0,
+    sourceRank: source?.rank ?? 0,
+    targetRank: target?.rank ?? 0,
+  };
+}
+
 function swap(e: DcEdge): DcEdge {
-  return { ...e, links: e.links.map((l) => ({ ...l, source_port: l.target_port, target_port: l.source_port })) };
+  return {
+    ...e,
+    links: e.links.map((l) => ({
+      ...l,
+      source_port: l.target_port,
+      target_port: l.source_port,
+    })),
+  };
 }
 
 function Legend() {
@@ -385,7 +446,10 @@ function Legend() {
           <li key={k} className="flex items-center gap-2">
             <span
               className="inline-block w-8 border-t-2"
-              style={{ borderColor: EDGE_COLOR[k], borderStyle: k === "storage" ? "dotted" : "solid" }}
+              style={{
+                borderColor: EDGE_COLOR[k],
+                borderStyle: k === "storage" ? "dotted" : "solid",
+              }}
             />
             {EDGE_LABEL[k]}
           </li>
@@ -482,7 +546,10 @@ function Roles({ roles }: { roles: string[] }) {
   return (
     <>
       {roles.map((r) => (
-        <span key={r} className={`mr-1 rounded px-1 py-px text-[10px] ${ROLE_STYLE[r] ?? "bg-slate-100 text-slate-600"}`}>
+        <span
+          key={r}
+          className={`mr-1 rounded px-1 py-px text-[10px] ${ROLE_STYLE[r] ?? "bg-slate-100 text-slate-600"}`}
+        >
           {r}
         </span>
       ))}
@@ -510,7 +577,7 @@ function Ports({ node }: { node: DcNode }) {
               <td className="py-1">
                 <span className="font-mono">{p.name}</span>
                 <span className="block text-[10px] uppercase text-slate-400">
-                  {p.kind === "nic" ? (p.speed_mbps ? `${p.speed_mbps / 1000} Gb` : "nic") : p.kind}
+                  {p.kind === "nic" ? (p.speed_mbps ? `nic ${p.speed_mbps / 1000}G` : "nic") : p.kind}
                   {p.status === "down" && " · down"}
                 </span>
               </td>
