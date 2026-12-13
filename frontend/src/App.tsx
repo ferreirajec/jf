@@ -3,6 +3,8 @@ import { lazy, Suspense } from "react";
 import { Layout } from "./components/Layout";
 import { AlertsPage } from "./pages/AlertsPage";
 import { AuditPage } from "./pages/AuditPage";
+import { AccountPage } from "./pages/AccountPage";
+import { UsersPage } from "./pages/UsersPage";
 import { CredentialsPage } from "./pages/CredentialsPage";
 import { DeviceDetailPage } from "./pages/DeviceDetailPage";
 import { DevicesPage } from "./pages/DevicesPage";
@@ -43,6 +45,8 @@ export function App() {
         <Route path="/alerts" element={<AlertsPage />} />
         <Route path="/notifications" element={<NotificationsPage />} />
         <Route path="/audit" element={<AuditPage />} />
+        <Route path="/users" element={<UsersPage />} />
+        <Route path="/account" element={<AccountPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/devices" replace />} />
     </Routes>

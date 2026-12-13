@@ -5,6 +5,7 @@ os.environ["SECRET_KEY"] = "test-secret-key-that-is-long-enough-123"
 # Set TEST_DATABASE_URL to run the suite against Postgres (CI does this).
 os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL", "sqlite+aiosqlite:///./test.db")
 os.environ["FIRST_ADMIN_PASSWORD"] = "admin-password-123"
+os.environ["FIRST_ADMIN_MUST_CHANGE_PASSWORD"] = "false"
 os.environ["LOG_FORMAT"] = "console"
 os.environ["SNMP_TIMEOUT_SECONDS"] = "1"
 os.environ["SNMP_RETRIES"] = "0"

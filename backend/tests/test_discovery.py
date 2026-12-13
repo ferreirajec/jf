@@ -203,9 +203,9 @@ async def test_discover_all_and_permissions(client, admin_headers, queued_runs):
     await client.post(
         "/api/v1/auth/users",
         headers=admin_headers,
-        json={"username": "viewer1", "password": "viewer-password-1", "role": "viewer"},
+        json={"username": "viewer1", "password": "Blue-heron-4417", "role": "viewer"},
     )
-    viewer = await login(client, "viewer1", "viewer-password-1")
+    viewer = await login(client, "viewer1", "Blue-heron-4417")
     assert (await client.post("/api/v1/devices/discover-all", headers=viewer)).status_code == 403
 
 

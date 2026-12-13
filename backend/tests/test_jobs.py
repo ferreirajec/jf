@@ -54,10 +54,10 @@ async def users(client, admin_headers):
         r = await client.post(
             "/api/v1/auth/users",
             headers=admin_headers,
-            json={"username": name, "password": f"{name}-password-123", "role": role},
+            json={"username": name, "password": "Blue-heron-4417", "role": role},
         )
         assert r.status_code == 201, r.text
-        headers[key] = await login(client, name, f"{name}-password-123")
+        headers[key] = await login(client, name, "Blue-heron-4417")
     return headers
 
 

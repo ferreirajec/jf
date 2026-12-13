@@ -10,6 +10,8 @@ import type {
   AlertEvaluation,
   AlertList,
   AuditFilters,
+  UserCreate,
+  UserUpdate,
   AuditList,
   AlertSummary,
   ChannelWrite,
@@ -138,6 +140,16 @@ export const api = {
       body: new URLSearchParams({ username, password }),
     }),
   me: () => request<User>("/auth/me"),
+  changePassword: (current_password: string, new_password: string) =>
+    request<TokenPair>("/auth/password", { method: "POST", body: JSON.stringify({ current_password, new_password }) }),
+  listUsers: () => request<User[]>("/auth/users"),
+  createUser: (body: UserCreate) => request<User>("/auth/users", { method: "POST", body: JSON.stringify(body) }),
+  updateUser: (id: number, body: UserUpdate) =>
+    request<User>(`/auth/users/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  resetPassword: (id: number, password: string, must_change_password = true) =>
+    request<User>(`/auth/users/${id}/password`, { method: "POST", body: JSON.stringify({ password, must_change_password }) }),
+  unlockUser: (id: number) => request<User>(`/auth/users/${id}/unlock`, { method: "POST" }),
+  signOutUser: (id: number) => request<User>(`/auth/users/${id}/sign-out`, { method: "POST" }),
   listDevices: (params: { search?: string; health?: HealthStatus } = {}) => {
     const qs = new URLSearchParams();
     if (params.search) qs.set("search", params.search);

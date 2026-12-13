@@ -33,10 +33,10 @@ async def test_viewer_cannot_create_users_or_devices(client, admin_headers):
     r = await client.post(
         "/api/v1/auth/users",
         headers=admin_headers,
-        json={"username": "viewer1", "password": "viewer-password-1", "role": "viewer"},
+        json={"username": "viewer1", "password": "Blue-heron-4417", "role": "viewer"},
     )
     assert r.status_code == 201
-    viewer = await login(client, "viewer1", "viewer-password-1")
+    viewer = await login(client, "viewer1", "Blue-heron-4417")
 
     r = await client.post(
         "/api/v1/auth/users",
