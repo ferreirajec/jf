@@ -14,6 +14,7 @@ import { DeviceAlerts } from "../components/DeviceAlerts";
 import { SanSection } from "../components/SanSection";
 import { StorageSection } from "../components/StorageSection";
 import { credentialSummary, formatDate, formatUptime, hasCredential } from "../utils/format";
+import { canEditDevices } from "../utils/roles";
 
 function Info({ label, value, mono }: { label: string; value: string | number | null | undefined; mono?: boolean }) {
   return (
@@ -32,6 +33,7 @@ export function DeviceDetailPage() {
   const credentials = useQuery({ queryKey: ["credentials"], queryFn: api.listCredentials });
   const platforms = useQuery({ queryKey: ["ssh-platforms"], queryFn: api.sshPlatforms, staleTime: Infinity });
   const apiPlatforms = useQuery({ queryKey: ["api-platforms"], queryFn: api.apiPlatforms, staleTime: Infinity });
+  const me = useQuery({ queryKey: ["me"], queryFn: api.me });
   const { runs, discover, busy } = useDiscovery(id);
 
   const update = useMutation({
@@ -40,6 +42,11 @@ export function DeviceDetailPage() {
       qc.setQueryData(["device", id], d);
       qc.invalidateQueries({ queryKey: ["credentials"] });
     },
+  });
+
+  const forgetKey = useMutation({
+    mutationFn: () => api.forgetSshHostKey(id),
+    onSuccess: (d) => qc.setQueryData(["device", id], d),
   });
 
   if (device.isLoading) return <p className="text-slate-500">Loading…</p>;
@@ -149,6 +156,43 @@ export function DeviceDetailPage() {
             </select>
           </label>
           {portInput("ssh_port", "SSH port")}
+          <div className="w-full text-sm" data-testid="ssh-host-key">
+            <span className="text-slate-500">SSH host key: </span>
+            {d.ssh_host_key_fingerprint ? (
+              <>
+                <span className="font-mono" title={d.ssh_host_key ?? undefined}>
+                  {d.ssh_host_key?.split(" ")[0]} {d.ssh_host_key_fingerprint}
+                </span>
+                {d.ssh_host_key_seen_at && (
+                  <span className="text-slate-500">
+                    {" "}
+                    · trusted since {new Date(d.ssh_host_key_seen_at).toLocaleString()}
+                  </span>
+                )}
+                {canEditDevices(me.data?.role) && (
+                  <button
+                    type="button"
+                    className="ml-3 rounded border border-slate-300 px-2 py-0.5 text-xs hover:bg-slate-100"
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          "Forget this SSH host key? Do this only if the device was replaced or re-keyed: the next discovery trusts whatever key it presents.",
+                        )
+                      )
+                        forgetKey.mutate();
+                    }}
+                  >
+                    Forget
+                  </button>
+                )}
+              </>
+            ) : (
+              <span className="text-slate-500">
+                not known yet — stored at the next SSH discovery and checked on every login after that
+              </span>
+            )}
+            {forgetKey.error && <span className="ml-2 text-red-600">{forgetKey.error.message}</span>}
+          </div>
           <label>
             API credential
             <select

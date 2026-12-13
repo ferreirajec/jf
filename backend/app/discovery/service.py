@@ -12,6 +12,7 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.discovery.hostkeys import HostKey
 from app.discovery.snmp import SnmpAuth, SnmpClient, SnmpError, SnmpV2c, SnmpV3
 from app.discovery.ssh import SshAuth, SshError, discover_ssh
 from app.models import (
@@ -171,6 +172,7 @@ async def run_discovery(db: AsyncSession, run_id: int) -> DiscoveryRun:
         if device.ssh_credential_id is not None:
             credential = await db.get(Credential, device.ssh_credential_id)
             assert credential is not None
+            host_key = HostKey(expected=device.ssh_host_key)
             try:
                 results.append(
                     await asyncio.wait_for(
@@ -180,10 +182,15 @@ async def run_discovery(db: AsyncSession, run_id: int) -> DiscoveryRun:
                             ssh_auth(credential),
                             device.ssh_platform,
                             get_settings().ssh_timeout_seconds,
+                            host_key,
                         ),
                         timeout=180,
                     )
                 )
+                if host_key.new:
+                    # Trust on first use: kept once a login with it went through.
+                    device.ssh_host_key = host_key.seen
+                    device.ssh_host_key_seen_at = datetime.now(UTC)
             except (SshError, TimeoutError) as exc:
                 errors.append(f"SSH: {exc or 'discovery timed out'}")
         if device.api_credential_id is not None:

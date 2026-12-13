@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from app.api.v1 import (
     alerts,
+    audit,
     auth,
     credentials,
     devices,
@@ -26,3 +27,4 @@ api_router.include_router(storage.router)
 api_router.include_router(san.router)
 api_router.include_router(jobs.router)
 api_router.include_router(alerts.router)
+api_router.include_router(audit.router)

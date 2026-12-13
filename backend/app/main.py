@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 
 from app import models  # noqa: F401  (register models on Base.metadata)
 from app.api.v1.router import api_router
+from app.audit.middleware import AuditMiddleware
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware
@@ -62,6 +63,8 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    # Outermost last: the request id is bound before the audit middleware records it.
+    app.add_middleware(AuditMiddleware)
     app.add_middleware(RequestContextMiddleware)
     app.include_router(api_router, prefix=settings.api_prefix)
     return app

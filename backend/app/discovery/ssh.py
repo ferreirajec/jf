@@ -12,6 +12,7 @@ import paramiko
 from netmiko import ConnectHandler, SSHDetect
 from netmiko.exceptions import NetmikoBaseException
 
+from app.discovery.hostkeys import HostKey, HostKeyError, pinned, verify
 from app.plugins.base import DiscoveryResult
 from app.plugins.registry import get_ssh_plugin, ssh_plugins
 
@@ -45,8 +46,9 @@ def load_private_key(text: str, passphrase: str | None = None) -> paramiko.PKey:
     raise SshError("private key could not be read (unsupported type or wrong passphrase)")
 
 
-def _params(host: str, port: int, auth: SshAuth, timeout: float) -> dict:
+def _params(host: str, port: int, auth: SshAuth, timeout: float, extra: dict | None = None) -> dict:
     params: dict = {
+        **(extra or {}),
         "host": host,
         "port": port,
         "username": auth.username,
@@ -103,11 +105,28 @@ def _guess_platform(params: dict, prompt_only: bool = False) -> str | None:
 
 
 def collect(
-    host: str, port: int, auth: SshAuth, platform: str | None, timeout: float
+    host: str,
+    port: int,
+    auth: SshAuth,
+    platform: str | None,
+    timeout: float,
+    host_key: HostKey | None = None,
 ) -> tuple[str, dict[str, str]]:
-    """Log in, detect the platform when not given, and run the plugin's commands.
-    Returns (platform, {command: output})."""
-    params = _params(host, port, auth, timeout)
+    """Check the host key, log in, detect the platform when not given, and run the
+    plugin's commands. Returns (platform, {command: output}); ``host_key.seen`` holds the
+    key the device presented."""
+    host_key = host_key if host_key is not None else HostKey()
+    try:
+        verify(host, port, host_key, timeout)
+        with pinned(host, port, host_key) as extra:
+            return _collect(_params(host, port, auth, timeout, extra), auth, platform, timeout)
+    except HostKeyError as exc:
+        raise SshError(str(exc)) from None
+
+
+def _collect(
+    params: dict, auth: SshAuth, platform: str | None, timeout: float
+) -> tuple[str, dict[str, str]]:
     try:
         if not platform:
             # SSHDetect waits a long time for a prompt it does not know: look first.
@@ -152,10 +171,17 @@ def _first_line(exc: Exception) -> str:
 
 
 async def discover_ssh(
-    host: str, port: int, auth: SshAuth, platform: str | None, timeout: float
+    host: str,
+    port: int,
+    auth: SshAuth,
+    platform: str | None,
+    timeout: float,
+    host_key: HostKey | None = None,
 ) -> tuple[str, DiscoveryResult]:
     """Returns (plugin name, result)."""
-    platform, outputs = await asyncio.to_thread(collect, host, port, auth, platform, timeout)
+    platform, outputs = await asyncio.to_thread(
+        collect, host, port, auth, platform, timeout, host_key
+    )
     plugin = get_ssh_plugin(platform)
     assert plugin is not None
     try:

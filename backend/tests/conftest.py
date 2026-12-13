@@ -39,6 +39,7 @@ def migrated_db():
 async def clean_tables():
     async with engine.begin() as conn:
         for table in (
+            "audit_events",
             "alerts",
             "notification_channels",
             "job_events",

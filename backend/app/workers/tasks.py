@@ -9,6 +9,7 @@ from sqlalchemy.pool import NullPool
 from app import models  # noqa: F401
 from app.alerts.evaluation import evaluate_alerts
 from app.alerts.notify import notify
+from app.audit.service import purge
 from app.core.config import get_settings
 from app.discovery.service import run_discovery
 from app.jobs.service import dispatch_due, run_job
@@ -130,3 +131,12 @@ def evaluate_alerts_task() -> dict:
     if any(result.values()):
         logger.info("alerts evaluated", **result)
     return result
+
+
+@celery_app.task(name="dcm.purge_audit")
+def purge_audit_task() -> int:
+    """Delete audit events older than AUDIT_RETENTION_DAYS."""
+    deleted = _run(purge)
+    if deleted:
+        logger.info("audit events purged", deleted=deleted)
+    return deleted

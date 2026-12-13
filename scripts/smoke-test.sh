@@ -111,6 +111,9 @@ print(json.dumps(body))' |
   [ "$STATUS" = success ]
   curl -fsS "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN" |
     python3 -c 'import json,sys; d=json.load(sys.stdin); print("  ", d["discovery_plugin"], d["vendor"], d["model"], d["firmware_version"]); assert d["status"] == "online" and d["firmware_version"]'
+  # The host key was learned (policy tofu) - unless the policy is off.
+  curl -fsS "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN" |
+    python3 -c 'import json,sys; d=json.load(sys.stdin); print("   host key:", d["ssh_host_key_fingerprint"])'
   # Firmware pre-check (dry run): no approval, read-only commands through the worker.
   PLAT=$(curl -fsS "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN" |
     python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["ssh_platform"] or "cisco_ios")')
@@ -256,5 +259,11 @@ print(json.dumps({"device_id": s["device_id"], "operation": "create-volume", "sv
   curl -fsS -X DELETE "$API/firmware/images/$IMAGE" -H "Authorization: Bearer $TOKEN"
   echo "  OK"
 fi
+
+echo "Audit trail:"
+curl -fsS "$API/audit?target_type=devices&action=create_device&limit=5" -H "Authorization: Bearer $TOKEN" |
+  python3 -c 'import json,sys; a=json.load(sys.stdin); print("  device creations recorded:", a["total"]); assert a["total"] >= 1 and a["items"][0]["username"]'
+curl -fsS "$API/audit/export.csv?action=login" -H "Authorization: Bearer $TOKEN" |
+  python3 -c 'import sys; rows=sys.stdin.read().splitlines(); assert rows[0].startswith("at,username") and len(rows) > 1; print("  CSV export:", len(rows) - 1, "login(s)")'
 
 echo "Smoke test passed."

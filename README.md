@@ -408,7 +408,7 @@ O worker avalia os alertas a cada minuto (`ALERT_EVALUATION_SECONDS`). Para isso
 | Jobs | job falhado nas últimas `ALERT_FAILED_JOB_HOURS` (24) | warning | resolvido à mão (**Resolve**) |
 
 Cada alerta tem uma de três situações:
-- **Aberto:** à espera que alguém o veja. Todos os papéis menos `viewer` podem fazer
+- **Aberto:** à espera que alguém o veja. Todos os papéis menos `viewer` e `auditor` podem fazer
   **Acknowledge**.
 - **Reconhecido:** alguém já o viu, mas continua ativo. Se piorar (por exemplo, de warning para
   critical), volta a ficar aberto e é notificado outra vez.
@@ -451,6 +451,55 @@ de teste, e a lista mostra a última mensagem enviada ou o último erro.
 
   O URL do webhook costuma levar um token, por isso fica cifrado na base de dados. A API devolve
   só o host.
+
+## Auditoria
+
+Todas as alterações feitas pela API ou pela interface ficam registadas na tabela
+`audit_events`: quem (utilizador e papel), quando, de que IP (e `X-Forwarded-For`, se houver),
+o quê (ação, método e caminho), sobre que objeto (tipo, id e nome — por exemplo o hostname do
+dispositivo), o resultado (`success`, `failure` ou `denied`, com o código HTTP) e o corpo do
+pedido. Os logins também ficam registados, incluindo os falhados. As leituras (GET) não.
+
+- **Segredos mascarados:** passwords, chaves privadas, passphrases, communities SNMP, tokens e
+  URLs de webhook aparecem como `***`. No login só fica o nome de utilizador.
+- **Quem vê:** `admin` e o novo papel `auditor`. O `auditor` só lê: vê tudo o que o `viewer`
+  vê e, além disso, a auditoria.
+- **Interface:** menu *Audit*, com pesquisa, filtros (utilizador, ação, resultado, objeto,
+  intervalo de datas) e exportação para CSV dos eventos filtrados. Clique numa linha para ver
+  o detalhe.
+- **Retenção:** `AUDIT_RETENTION_DAYS` (365 por omissão; 0 guarda tudo). O worker apaga os
+  eventos mais antigos a cada 6 horas.
+- Cada evento também é escrito no log (`logger: dcm.audit`), para quem envia os logs para um
+  SIEM.
+
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" \
+  "http://localhost:8000/api/v1/audit?outcome=denied&since=2026-12-01T00:00:00Z"
+curl -s -H "Authorization: Bearer $TOKEN" -o audit.csv \
+  "http://localhost:8000/api/v1/audit/export.csv?user=maria"
+```
+
+## Host keys SSH
+
+Antes de enviar qualquer credencial, o DCM lê a host key do equipamento, sem autenticação, e
+compara-a com a chave guardada no dispositivo. Depois faz o login com essa chave fixada, por
+isso uma segunda ligação atendida por outra máquina também é recusada. A verificação aplica-se
+à descoberta SSH e aos upgrades de firmware, incluindo a ligação depois do reload.
+
+`SSH_HOST_KEY_POLICY`:
+
+- `tofu` (por omissão, *trust on first use*): a primeira descoberta SSH com sucesso guarda a
+  chave. A partir daí, uma chave diferente é recusada com a mensagem
+  `SSH host key changed … expected SHA256:…, got SHA256:…`.
+- `strict`: só liga a equipamentos com a chave já guardada. Útil depois de todos os
+  equipamentos terem sido descobertos uma vez.
+- `off`: aceita qualquer chave, como antes. Não é recomendado.
+
+A fingerprint aparece na página do dispositivo, em *Discovery settings*. Se o equipamento foi
+substituído ou teve a chave regenerada, confirme a nova fingerprint na consola do equipamento
+e use **Forget**: a próxima
+descoberta guarda a chave nova. Mudar o IP ou a porta SSH do dispositivo também esquece a
+chave. As duas ações ficam na auditoria.
 
 ## Migrações (Alembic)
 
@@ -529,7 +578,7 @@ ser atualizado. Correm de três formas:
   `UPGRADE_POLL_INTERVAL_SECONDS`, para confirmar o giveback, as LIFs em casa e os caminhos
   repostos. Se houver erro nessa altura, o job fica `failed` mas com a versão nova registada.
 - **Na página do array.** No bloco Storage, o botão **Check upgrade readiness** está disponível
-  para todos os papéis menos `viewer`.
+  para todos os papéis menos `viewer` e `auditor`.
   - Na API: `POST /api/v1/storage/systems/{id}/readiness`.
 - **Como script, sem a aplicação.** Útil antes de registar o array:
 
@@ -660,6 +709,7 @@ scripts/    smoke-test.sh
 | PUT/DELETE | `/api/v1/topology/positions` | admin, operator, network-engineer, storage-engineer |
 | POST/PATCH/DELETE | `/api/v1/devices[/{id}]` | admin, operator, network-engineer, storage-engineer |
 | POST | `/api/v1/devices/{id}/discover`, `/devices/discover-all` | admin, operator, engineers, automation |
+| DELETE | `/api/v1/devices/{id}/ssh-host-key` (esquecer a host key guardada) | admin, operator, network-engineer, storage-engineer |
 | GET | `/api/v1/devices/{id}/neighbors`, `/devices/{id}/discovery-runs` | autenticado |
 | GET | `/api/v1/credentials` | autenticado (sem segredos) |
 | POST/PATCH/DELETE | `/api/v1/credentials[/{id}]` | admin, operator, network-engineer, storage-engineer |
@@ -682,6 +732,7 @@ scripts/    smoke-test.sh
 | GET/POST/PATCH/DELETE | `/api/v1/notification-channels[/{id}]`, POST `/notification-channels/{id}/test` | admin |
 | POST | `/api/v1/storage/systems/{id}/readiness` | admin, operator, engineers, automation |
 | GET | `/api/v1/san/fabrics`, `/san/switches`, `/san/switches/{id}`, `/san/logins` (filtros: `q`, `kind`), `/san/zones` (filtro: `q`), `/san/redundancy` | autenticado |
+| GET | `/api/v1/audit` (filtros: `user`, `action`, `outcome`, `target_type`, `target_id`, `since`, `until`, `q`, `limit`, `offset`), `/audit/actions`, `/audit/export.csv` | admin, auditor |
 | GET | `/api/v1/health`, `/health/live`, `/health/ready` | público |
 
 ## Roadmap
@@ -696,5 +747,5 @@ scripts/    smoke-test.sh
 8. ~~Provisionamento de storage (NetApp ONTAP)~~
 9. ~~Alertas e notificações (e-mail, Teams, Slack)~~
 9b. ~~SAN Fibre Channel (Brocade, Cisco MDS): portas, logins, zoning, redundância de fabric~~
-10. Compliance, auditoria, Vault, LDAP/OIDC
+10. ~~Auditoria e verificação das host keys SSH~~; Vault; LDAP/OIDC
 11. HTTPS, Helm, Prometheus/Grafana

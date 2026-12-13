@@ -4,7 +4,8 @@ export type Role =
   | "viewer"
   | "network-engineer"
   | "storage-engineer"
-  | "automation";
+  | "automation"
+  | "auditor";
 
 export interface User {
   id: number;
@@ -56,6 +57,9 @@ export interface Device {
   ssh_credential_id: number | null;
   ssh_port: number;
   ssh_platform: string | null;
+  ssh_host_key: string | null;
+  ssh_host_key_fingerprint: string | null;
+  ssh_host_key_seen_at: string | null;
   api_credential_id: number | null;
   api_port: number;
   api_platform: string | null;
@@ -770,4 +774,43 @@ export interface SanRedundancy {
   fabrics: number;
   groups: SanRedundancyGroup[];
   ungrouped: string[];
+}
+
+// --- audit trail ---
+
+export type AuditOutcome = "success" | "failure" | "denied";
+
+export interface AuditEvent {
+  id: number;
+  at: string;
+  user_id: number | null;
+  username: string | null;
+  role: string | null;
+  action: string;
+  method: string;
+  path: string;
+  status_code: number;
+  outcome: AuditOutcome;
+  target_type: string | null;
+  target_id: string | null;
+  target_name: string | null;
+  detail: Record<string, unknown> | null;
+  source_ip: string | null;
+  user_agent: string | null;
+  request_id: string | null;
+}
+
+export interface AuditList {
+  items: AuditEvent[];
+  total: number;
+}
+
+export interface AuditFilters {
+  user?: string;
+  action?: string;
+  outcome?: AuditOutcome;
+  target_type?: string;
+  since?: string;
+  until?: string;
+  q?: string;
 }

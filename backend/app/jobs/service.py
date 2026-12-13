@@ -565,6 +565,7 @@ async def _run_upgrade_target(factory: SessionFactory, job_id: int, target_id: i
                 _image(job),
                 _options(job),
                 progress,
+                host_key=device.ssh_host_key,
             )
         )
         while not task.done():

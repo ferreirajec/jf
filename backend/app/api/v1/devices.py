@@ -212,8 +212,27 @@ async def update_device(db: DbSession, device_id: int, body: DeviceUpdate) -> De
             value = str(value)
         if field in ("snmp_port", "ssh_port", "api_port", "api_verify_tls") and value is None:
             continue
+        if field in ("management_ip", "ssh_port") and getattr(device, field) != value:
+            # Another address is another SSH server: its key is learned again.
+            _forget_host_key(device)
         setattr(device, field, value)
     await _commit(db)
+    await db.refresh(device)
+    return device
+
+
+def _forget_host_key(device: Device) -> None:
+    device.ssh_host_key = None
+    device.ssh_host_key_seen_at = None
+
+
+@router.delete("/{device_id}/ssh-host-key", response_model=DeviceOut, dependencies=[can_write])
+async def forget_ssh_host_key(db: DbSession, device_id: int) -> Device:
+    """Forget the stored SSH host key (device replaced or re-keyed): the next discovery
+    learns it again (policy tofu) - with policy strict, nothing connects until it does."""
+    device = await _get_or_404(db, device_id)
+    _forget_host_key(device)
+    await db.commit()
     await db.refresh(device)
     return device
 

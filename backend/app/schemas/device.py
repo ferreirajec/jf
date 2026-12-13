@@ -1,8 +1,9 @@
 from datetime import datetime
 from ipaddress import IPv4Address, IPv6Address
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_serializer
 
+from app.discovery.hostkeys import fingerprint
 from app.models.device import DeviceStatus, DeviceType
 
 
@@ -72,8 +73,15 @@ class DeviceOut(DeviceBase):
     last_discovery_error: str | None
     health_status: str
     health_checked_at: datetime | None
+    ssh_host_key: str | None = None  # public key, "type base64"
+    ssh_host_key_seen_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def ssh_host_key_fingerprint(self) -> str | None:
+        return fingerprint(self.ssh_host_key)
 
 
 class DevicePage(BaseModel):
