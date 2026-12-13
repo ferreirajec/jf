@@ -108,13 +108,23 @@ jobs:
           cd backend && python -m tests.winrmsim --host 0.0.0.0 --port 5986 > /tmp/winrmsim.log 2>&1 &
           for _ in $(seq 1 20); do (echo > /dev/tcp/127.0.0.1/5986) 2>/dev/null && break; sleep 1; done
           cat /tmp/winrmsim.log
-      - name: Smoke test (web, API, worker, SNMP, SSH, SAN, storage, vCenter and Hyper-V discovery, firmware and storage pre-checks)
+      - name: Start HPE Morpheus (VM Essentials) API simulator on the host
+        run: |
+          cd backend && python -m tests.morpheussim --host 0.0.0.0 --port 9443 > /tmp/morpheussim.log 2>&1 &
+          for _ in $(seq 1 20); do grep -q "listening" /tmp/morpheussim.log && break; sleep 1; done
+          cat /tmp/morpheussim.log
+      - name: Start HPE SimpliVity (OVC) API simulator on the host
+        run: |
+          cd backend && python -m tests.simplivitysim --host 0.0.0.0 --port 9444 > /tmp/simplivitysim.log 2>&1 &
+          for _ in $(seq 1 20); do grep -q "listening" /tmp/simplivitysim.log && break; sleep 1; done
+          cat /tmp/simplivitysim.log
+      - name: Smoke test (web, API, worker, SNMP, SSH, SAN, storage, vCenter, Hyper-V, Morpheus and SimpliVity discovery, firmware and storage pre-checks)
         run: |
           # The host, as seen from the worker container, is its network gateway.
           GATEWAY=$(docker inspect "$(docker compose ps -q worker)" \
             -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}')
           export SNMP_HOST=$GATEWAY SSH_HOST=$GATEWAY ONTAP_HOST=$GATEWAY VCENTER_HOST=$GATEWAY
-          export HYPERV_HOST=$GATEWAY
+          export HYPERV_HOST=$GATEWAY MORPHEUS_HOST=$GATEWAY SIMPLIVITY_HOST=$GATEWAY
           scripts/smoke-test.sh
         env:
           ADMIN_PASSWORD: change-me-now
@@ -144,6 +154,16 @@ jobs:
           HYPERV_USER: LAB\svc-dcm-hv
           HYPERV_PASSWORD: winrm-pass-5512
           HYPERV_VERIFY_TLS: "false"
+          # tests/morpheussim.py: self-signed certificate
+          MORPHEUS_PORT: "9443"
+          MORPHEUS_USER: dcm-reader
+          MORPHEUS_PASSWORD: morpheus-pass-4417
+          MORPHEUS_VERIFY_TLS: "false"
+          # tests/simplivitysim.py: self-signed certificate
+          SIMPLIVITY_PORT: "9444"
+          SIMPLIVITY_USER: svc-dcm-svt
+          SIMPLIVITY_PASSWORD: svt-pass-7731
+          SIMPLIVITY_VERIFY_TLS: "false"
       - name: Logs
         if: always()
         run: docker compose logs --no-color

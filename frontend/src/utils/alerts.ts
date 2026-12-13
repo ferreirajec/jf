@@ -6,6 +6,7 @@ export const CATEGORY_LABELS: Record<AlertCategory, string> = {
   compliance: "Firmware compliance",
   capacity: "Storage capacity",
   san: "SAN fabrics",
+  hci: "HCI (SimpliVity)",
   job: "Jobs",
 };
 

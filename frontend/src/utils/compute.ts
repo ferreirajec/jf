@@ -1,11 +1,23 @@
-import type { ComputeConnection, ConnectionStatus, HostNic, PowerState } from "../types/api";
+import type {
+  ComputeConnection,
+  ConnectionStatus,
+  HciArea,
+  HciDisk,
+  HciFinding,
+  HciHost,
+  HciSeverity,
+  HostNic,
+  PowerState,
+} from "../types/api";
 
 /** The virtualisation platforms a device can be discovered through. */
-export const COMPUTE_PLATFORMS = ["vmware_vcenter", "microsoft_hyperv"] as const;
+export const COMPUTE_PLATFORMS = ["vmware_vcenter", "microsoft_hyperv", "hpe_morpheus", "hpe_simplivity"] as const;
 
 export const PLATFORM_LABEL: Record<string, string> = {
   vmware_vcenter: "VMware vCenter / ESXi",
   microsoft_hyperv: "Microsoft Hyper-V (WinRM)",
+  hpe_morpheus: "HPE Morpheus VM Essentials",
+  hpe_simplivity: "HPE SimpliVity (OVC)",
   netapp_ontap: "NetApp ONTAP",
 };
 
@@ -13,6 +25,8 @@ export const PLATFORM_LABEL: Record<string, string> = {
 export const DEFAULT_API_PORT: Record<string, number> = {
   vmware_vcenter: 443,
   microsoft_hyperv: 5986,
+  hpe_morpheus: 443,
+  hpe_simplivity: 443,
   netapp_ontap: 443,
 };
 
@@ -99,4 +113,54 @@ export function connectionMatches(c: ComputeConnection, query: string): boolean 
 /** "Prod/SQL" folders and the datacenter, for a VM's location line. */
 export function location(parts: (string | null | undefined)[]): string {
   return parts.filter(Boolean).join(" / ") || "—";
+}
+
+// --- HCI (HPE SimpliVity) ----------------------------------------------------------------
+
+export const HCI_AREAS: [HciArea, string][] = [
+  ["version", "Versions"],
+  ["arbiter", "Arbiter"],
+  ["controller", "Virtual controllers"],
+  ["federation", "Federation"],
+  ["storage", "Storage"],
+  ["hardware", "Hardware"],
+];
+
+export const CHECK_STYLE: Record<HciSeverity, string> = {
+  error: "bg-red-100 text-red-800",
+  warning: "bg-amber-100 text-amber-800",
+  ok: "bg-emerald-100 text-emerald-800",
+};
+
+const RANK: Record<HciSeverity, number> = { ok: 0, warning: 1, error: 2 };
+
+/** The worst result of each area, for the federation's check list; null: nothing checked. */
+export function areaStatus(checks: HciFinding[]): Record<HciArea, HciSeverity | null> {
+  const out = Object.fromEntries(HCI_AREAS.map(([a]) => [a, null])) as Record<HciArea, HciSeverity | null>;
+  for (const f of checks) {
+    const now = out[f.area];
+    if (now == null || RANK[f.severity] > RANK[now]) out[f.area] = f.severity;
+  }
+  return out;
+}
+
+/** "ALIVE" is the only healthy state of an OmniStack Virtual Controller. */
+export function ovcHealthy(host: Pick<HciHost, "state">): boolean {
+  return (host.state ?? "").toUpperCase() === "ALIVE";
+}
+
+/** The disks that need attention: not healthy, or worn down to 10 % of their life. */
+export function badDisks(disks: HciDisk[]): HciDisk[] {
+  const good = new Set(["green", "healthy", "ok", "online", "normal", "good", "present", "optimal", "ready"]);
+  const fine = (v: string | null) => !v || good.has(v.toLowerCase());
+  return disks.filter(
+    (d) => !fine(d.status) || !fine(d.health) || (d.life_remaining != null && d.life_remaining <= 10),
+  );
+}
+
+/** "4 of 5" while an upgrade is not committed; null when the levels match or are unknown. */
+export function featureLevel(host: Pick<HciHost, "current_feature_level" | "potential_feature_level">): string | null {
+  const { current_feature_level: cur, potential_feature_level: pot } = host;
+  if (cur == null || pot == null || cur >= pot) return null;
+  return `${cur} of ${pot}`;
 }

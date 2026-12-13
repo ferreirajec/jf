@@ -282,11 +282,10 @@ print(json.dumps({"device_id": s["device_id"], "operation": "create-volume", "sv
   echo "  OK"
 fi
 
-# Discovers a virtualisation manager through its API and prints its inventory, read only.
+# Adds a device of type hypervisor with an API credential and discovers it; sets CRED and DEV.
 # Arguments: name, address, port, user, password, verify TLS, API platform, vendor.
-compute_check() {
+api_discover() {
   local name=$1 address=$2 port=$3 user=$4 password=$5 verify=$6 platform=$7 vendor=$8
-  echo "Compute inventory from $address:$port ($platform):"
   CRED=$(CRED_NAME="$name" CRED_USER="$user" CRED_PASSWORD="$password" python3 -c '
 import json, os
 print(json.dumps({"name": os.environ["CRED_NAME"], "kind": "api",
@@ -308,6 +307,13 @@ print(json.dumps({"name": os.environ["CRED_NAME"], "kind": "api",
   done
   echo "  run: $STATUS"
   [ "$STATUS" = success ]
+}
+
+# Discovers a virtualisation manager through its API and prints its inventory, read only.
+# Arguments: as api_discover.
+compute_check() {
+  echo "Compute inventory from $2:$3 ($7):"
+  api_discover "$@"
   curl -fsS "$API/compute/summary" -H "Authorization: Bearer $TOKEN" | DEV=$DEV python3 -c '
 import json, os, sys
 s = json.load(sys.stdin)
@@ -338,6 +344,41 @@ fi
 if [ -n "${HYPERV_HOST:-}" ]; then
   compute_check "hyperv-$HOST" "$HYPERV_HOST" "${HYPERV_PORT:-5986}" "$HYPERV_USER" \
     "$HYPERV_PASSWORD" "${HYPERV_VERIFY_TLS:-true}" microsoft_hyperv Microsoft
+fi
+
+# Optional: HPE Morpheus VM Essentials (or Morpheus Enterprise) over its REST API (or the
+# simulator: python -m tests.morpheussim). Set MORPHEUS_HOST, MORPHEUS_USER and
+# MORPHEUS_PASSWORD (and MORPHEUS_PORT, MORPHEUS_VERIFY_TLS=false for a self-signed certificate).
+if [ -n "${MORPHEUS_HOST:-}" ]; then
+  compute_check "morpheus-$HOST" "$MORPHEUS_HOST" "${MORPHEUS_PORT:-443}" "$MORPHEUS_USER" \
+    "$MORPHEUS_PASSWORD" "${MORPHEUS_VERIFY_TLS:-true}" hpe_morpheus HPE
+fi
+
+# Optional: an HPE SimpliVity federation through the REST API of any of its OmniStack Virtual
+# Controllers (or the simulator: python -m tests.simplivitysim). Set SIMPLIVITY_HOST,
+# SIMPLIVITY_USER and SIMPLIVITY_PASSWORD (and SIMPLIVITY_PORT, SIMPLIVITY_VERIFY_TLS=false for a
+# self-signed certificate). Prints the checks: versions, Arbiter, controllers, federation, storage.
+if [ -n "${SIMPLIVITY_HOST:-}" ]; then
+  echo "SimpliVity federation from $SIMPLIVITY_HOST:${SIMPLIVITY_PORT:-443}:"
+  api_discover "simplivity-$HOST" "$SIMPLIVITY_HOST" "${SIMPLIVITY_PORT:-443}" "$SIMPLIVITY_USER" \
+    "$SIMPLIVITY_PASSWORD" "${SIMPLIVITY_VERIFY_TLS:-true}" hpe_simplivity HPE
+  curl -fsS "$API/compute/hci?device_id=$DEV" -H "Authorization: Bearer $TOKEN" | python3 -c '
+import json, sys
+o = json.load(sys.stdin)
+f = o["federations"][0]
+print("  ", f["hostname"], "OmniStack", ", ".join(f["versions"]), "-", f["clusters"], "cluster(s),",
+      f["hosts"], "node(s),", len(o["datastores"]), "datastore(s)")
+for c in o["clusters"]:
+    print("   cluster", c["name"], c["version"], "Arbiter", c["arbiter_address"] or "-",
+          "connected" if c["arbiter_connected"] else "not connected")
+for x in f["checks"]:
+    if x["severity"] != "ok":
+        print("  ", x["severity"], x["area"], x["target"] + ":", x["message"])
+print("  ", f["errors"], "error(s),", f["warnings"], "warning(s)")
+assert f["hosts"] > 0 and {x["area"] for x in f["checks"]} >= {"version", "arbiter", "storage"}'
+  curl -fsS -X DELETE "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN"
+  curl -fsS -X DELETE "$API/credentials/$CRED" -H "Authorization: Bearer $TOKEN"
+  echo "  OK"
 fi
 
 # Optional: an SSH credential whose secret is in Vault (the app must have VAULT_ADDR...).

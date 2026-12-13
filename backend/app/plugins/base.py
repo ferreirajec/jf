@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 if TYPE_CHECKING:
     from app.compute.base import ComputeInventory
+    from app.compute.hci import HciInventory
     from app.discovery.snmp import SnmpClient
     from app.plugins.san import SanInventory
     from app.storage.base import StorageInventory
@@ -122,6 +123,8 @@ class DiscoveryResult:
     san: SanInventory | None = None
     # Clusters, hosts, VMs, datastores and networks of a virtualisation manager.
     compute: ComputeInventory | None = None
+    # Hyperconverged federations (HPE SimpliVity): clusters, nodes, datastores.
+    hci: HciInventory | None = None
 
 
 class SnmpDiscoveryPlugin:

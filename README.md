@@ -410,6 +410,7 @@ O worker avalia os alertas a cada minuto (`ALERT_EVALUATION_SECONDS`). Para isso
 | Firmware compliance | a versão não está aprovada na baseline que se aplica | warning | a versão passa a estar aprovada |
 | Storage capacity | agregado acima de `STORAGE_MAX_POOL_USAGE_PERCENT` | warning; critical a partir de `ALERT_POOL_CRITICAL_PERCENT` (97) | a ocupação desce abaixo do limite |
 | SAN fabrics | host ou array FC com login num só fabric (com dois ou mais fabrics conhecidos) | warning | passa a ter login nos dois fabrics |
+| HCI (SimpliVity) | uma verificação da federação SimpliVity em erro ou aviso (versões, Arbiter, OVC, federação, storage, hardware); um alerta por verificação e alvo | critical (erro) / warning (aviso) | a descoberta seguinte já não mostra o problema |
 | Jobs | job à espera de aprovação | info | o job é aprovado ou rejeitado |
 | Jobs | job falhado nas últimas `ALERT_FAILED_JOB_HOURS` (24) | warning | resolvido à mão (**Resolve**) |
 
@@ -790,11 +791,11 @@ cd backend && python -m tests.ontapsim --port 8443
 Crie o equipamento com IP `127.0.0.1` (ou o IP da máquina, se a aplicação correr em Docker), porta
 API `8443` e **Verify TLS certificate** desligado.
 
-## Inventário de computação (VMware vCenter, Microsoft Hyper-V)
+## Inventário de computação (VMware vCenter, Microsoft Hyper-V, HPE Morpheus VM Essentials, HPE SimpliVity)
 
 A página **Compute** mostra o que os gestores de virtualização reportam e como os hosts estão
-ligados ao resto do datacenter. É só de leitura: a DCM nunca altera nada no vCenter nem nos
-hosts Hyper-V.
+ligados ao resto do datacenter. É só de leitura: a DCM nunca altera nada no vCenter, nos
+hosts Hyper-V nem no Morpheus.
 
 **1. Ligar o vCenter** (ou um ESXi isolado).
 - Em **Credentials**, crie uma credencial do tipo **API** com um utilizador do vSphere. Chega um
@@ -899,7 +900,90 @@ cd backend && python -m tests.winrmsim --port 5986
 
 Os testes que o usam são ignorados sem `pwsh` (na CI é obrigatório).
 
-HPE Morpheus VM Essentials vem a seguir, com o mesmo modelo de dados.
+### HPE Morpheus VM Essentials
+
+A DCM lê o gestor do HPE Morpheus VM Essentials (a mesma API REST do HPE Morpheus Enterprise)
+por HTTPS, só com pedidos GET depois do login.
+
+**1. Ligar o gestor.**
+- No Morpheus, crie um utilizador para a DCM com um papel que só dê leitura à infraestrutura
+  (clusters, hosts, VMs e redes).
+- Em **Credentials**, crie uma credencial do tipo **API** com esse utilizador e a password. A DCM
+  pede um token OAuth (`/oauth/token`, cliente `morph-api`) a cada descoberta e não o guarda.
+- Crie o equipamento do tipo `hypervisor` com o IP ou nome do gestor, a credencial em
+  **API credential** e a plataforma **HPE Morpheus VM Essentials** (`hpe_morpheus`). A porta é a
+  443.
+- **Verify TLS certificate**: o gestor traz normalmente um certificado autoassinado. Instale um
+  certificado de uma CA em que a DCM confie ou desligue a verificação.
+
+| O quê | Dados |
+|---|---|
+| Clusters | clusters HVM (`mvm-cluster`) e KVM, os hosts e a memória total; clusters de Kubernetes ou Docker no mesmo gestor ficam de fora |
+| Hosts | nome, cloud, cluster, CPU (sockets e cores), memória, sistema operativo, estado, IP de gestão, interfaces com MAC |
+| VMs | estado, host, cluster, sistema operativo, hostname, IPs, vCPU, memória, discos (tamanho e datastore), placas de rede (MAC e rede), agente do Morpheus |
+| Datastores | dos clusters: tipo (GFS2, NFS…), capacidade e espaço livre, hosts |
+| Redes | nome, tipo e VLAN |
+
+A API do Morpheus não dá números de série nem HBAs. Por isso as ligações vêm do lado dos switches
+(o MAC das interfaces dos hosts na tabela de vizinhos LLDP/CDP), e o host só é ligado a um
+servidor físico se tiver o mesmo nome.
+
+Para experimentar sem Morpheus, há um simulador da API (as respostas seguem o SDK Go e a CLI
+oficiais da Morpheus, com listas paginadas):
+
+```bash
+cd backend && python -m tests.morpheussim --port 9443
+# cluster hvm-prod (hvm01, hvm02), host KVM isolado, 5 VMs, datastores GFS2 e NFS
+# utilizador dcm-reader, password morpheus-pass-4417, certificado autoassinado
+```
+
+### HPE SimpliVity (hiperconvergência)
+
+Nos clusters HPE SimpliVity, tanto com o HPE VM Essentials (Morpheus) como com o vSphere ou o
+Hyper-V, a DCM lê a federação inteira pela API REST de um OmniStack Virtual Controller (OVC). Basta
+um OVC qualquer: ele responde pela federação toda. Só usa pedidos GET depois do login.
+
+**1. Ligar a federação.**
+- Crie uma credencial do tipo **API** com um utilizador que o OVC aceite. No vSphere é um
+  utilizador do vCenter; no HPE VM Essentials e no Hyper-V é o administrador do OVC. A DCM pede um
+  token OAuth (`/api/oauth/token`) a cada descoberta e não o guarda.
+- Crie o equipamento do tipo `hypervisor` com o IP de gestão de um OVC, a credencial em
+  **API credential** e a plataforma **HPE SimpliVity (OVC)** (`hpe_simplivity`). A porta é a 443.
+- A versão do equipamento é a versão OmniStack mais baixa dos nós. Assim, as baselines de firmware
+  (**Firmware**) também se aplicam à federação.
+
+**2. O que se vê.** Na página **Compute**, separador **HCI (SimpliVity)**:
+
+| O quê | Dados |
+|---|---|
+| Clusters OmniStack | versão, nós, Arbiter (endereço, configurado, ligado), capacidade física usada, eficiência, deduplicação e compressão, hipervisor |
+| Nós | versão OmniStack, estado do upgrade, nível de funcionalidades, OVC (nome e estado), IPs de gestão, storage e federação, modelo e número de série, estado do hardware, da controladora RAID e da bateria, discos (estado, saúde, vida restante) |
+| Datastores | cluster, tamanho, política de backup, réplica única ou HA |
+
+Cada nó é associado ao host do gestor de virtualização (Morpheus, vCenter, Hyper-V) com o mesmo
+nome, nome curto ou IP de gestão.
+
+**3. As verificações.** Correm a cada pedido sobre o último inventário e geram alertas da
+categoria **HCI (SimpliVity)**: erro → critical, aviso → warning. O alerta resolve-se sozinho
+quando a descoberta seguinte já não mostra o problema.
+
+| Área | Erro | Aviso |
+|---|---|---|
+| Versões | upgrade falhado (nó ou cluster) | versões diferentes entre clusters ou entre um nó e o seu cluster; upgrade a decorrer; upgrade por confirmar (*commit*): rollback ainda possível ou nível de funcionalidades abaixo do potencial |
+| Arbiter | cluster de 2 nós (ou que o exija) sem Arbiter; Arbiter desligado | — |
+| Controladores virtuais | OVC que não está `ALIVE` (FAULTY, SUSPECTED…) | OVC `MANAGED` ou `REMOVED` |
+| Federação | — | cluster de um só nó; datastore com uma só réplica |
+| Storage | capacidade física usada ≥ `ALERT_POOL_CRITICAL_PERCENT` (97 %); disco avariado | ≥ `STORAGE_MAX_POOL_USAGE_PERCENT` (90 %); disco degradado; SSD com ≤ 10 % de vida |
+| Hardware | nó, controladora RAID ou bateria em falha | estado diferente de bom; hardware que não se conseguiu ler |
+
+Para experimentar sem SimpliVity, há um simulador da API (os campos seguem os SDKs da HPE):
+
+```bash
+cd backend && python -m tests.simplivitysim --port 9444
+# SVT-Lisboa (hvm01, hvm02, os hosts do simulador do Morpheus): tudo bem
+# SVT-Porto: upgrade a meio, OVC FAULTY, Arbiter desligado, 92 % usado, disco avariado
+# utilizador svc-dcm-svt, password svt-pass-7731, certificado autoassinado
+```
 
 ## Estrutura
 
@@ -909,7 +993,7 @@ backend/    FastAPI, SQLAlchemy 2 (async), Alembic, structlog, Celery, pysnmp, t
   app/discovery/   cliente SNMP e serviço de descoberta
   app/jobs/        jobs, aprovações e upgrades de firmware por SSH
   app/storage/     cliente REST do ONTAP, inventário de storage e jobs de provisionamento
-  app/compute/     gestores de virtualização (vCenter, Hyper-V), inventário de computação e ligações
+  app/compute/     gestores de virtualização (vCenter, Hyper-V, Morpheus), SimpliVity, inventário de computação e ligações
   app/workers/     tarefas Celery (descoberta, redescoberta periódica, jobs)
 frontend/   React 18, TypeScript, Vite, Tailwind, TanStack Query, Zustand
 scripts/    smoke-test.sh
@@ -976,5 +1060,5 @@ scripts/    smoke-test.sh
 9. ~~Alertas e notificações (e-mail, Teams, Slack)~~
 9b. ~~SAN Fibre Channel (Brocade, Cisco MDS): portas, logins, zoning, redundância de fabric~~
 10. ~~Auditoria e verificação das host keys SSH; credenciais no HashiCorp Vault; gestão de utilizadores locais~~ (LDAP/OIDC fica para mais tarde)
-10b. Inventário de computação: ~~VMware vCenter~~, ~~Hyper-V~~, HPE Morpheus VM Essentials
+10b. ~~Inventário de computação: VMware vCenter, Hyper-V, HPE Morpheus VM Essentials; hiperconvergência HPE SimpliVity~~
 11. HTTPS, Helm, Prometheus/Grafana

@@ -52,6 +52,9 @@ async def clean_tables():
             "compute_clusters",
             "compute_datastores",
             "compute_networks",
+            "hci_hosts",
+            "hci_clusters",
+            "hci_datastores",
             "san_zones",
             "san_logins",
             "san_ports",
@@ -276,3 +279,40 @@ def winrm_server():
     running = winrmsim.start()
     yield running
     running.stop()
+
+
+# --- HPE Morpheus simulator ---------------------------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def morpheus_server():
+    from tests import morpheussim
+
+    # Two records per page, so every listing goes through the pages.
+    running = morpheussim.start(page_size=2)
+    yield running
+    running.stop()
+
+
+@pytest.fixture
+def morpheus_sim(morpheus_server):
+    morpheus_server.state.reset()
+    yield morpheus_server
+    morpheus_server.state.reset()
+
+
+@pytest.fixture(scope="session")
+def simplivity_server():
+    from tests import simplivitysim
+
+    # Two records per page, so every listing goes through the pages.
+    running = simplivitysim.start(page_size=2)
+    yield running
+    running.stop()
+
+
+@pytest.fixture
+def simplivity_sim(simplivity_server):
+    simplivity_server.state.reset()
+    yield simplivity_server
+    simplivity_server.state.reset()

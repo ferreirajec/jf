@@ -6,6 +6,7 @@ import type {
   ComputeHost,
   ComputeNetwork,
   ComputeSummary,
+  HciOverview,
   ComputeVm,
   ComputeVmFilters,
   ComputeVmList,
@@ -296,6 +297,8 @@ export const api = {
     request<ComputeDatastore[]>(`/compute/datastores${deviceId ? `?device_id=${deviceId}` : ""}`),
   computeNetworks: (deviceId?: string) =>
     request<ComputeNetwork[]>(`/compute/networks${deviceId ? `?device_id=${deviceId}` : ""}`),
+  hciOverview: (deviceId?: string) =>
+    request<HciOverview>(`/compute/hci${deviceId ? `?device_id=${deviceId}` : ""}`),
   computeConnections: (params: { device_id?: string; kind?: string; host?: string } = {}) =>
     request<ComputeConnection[]>(`/compute/connections?${query(params)}`),
   createStorageJob: (body: StorageJobCreate) =>

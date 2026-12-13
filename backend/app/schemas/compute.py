@@ -146,3 +146,109 @@ class ComputeSummary(BaseModel):
     datastore_capacity_bytes: int
     datastore_free_bytes: int
     networks: int
+
+
+# --- HPE SimpliVity -----------------------------------------------------------------------
+
+
+class _HciOwned(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    device_id: int
+    federation: str | None = None  # hostname of the federation's device
+    name: str
+    ref: str | None
+    discovered_at: datetime
+
+
+class HciClusterOut(_HciOwned):
+    datacenter: str | None
+    version: str | None
+    hypervisor_type: str | None
+    members: list[str]
+    arbiter_address: str | None
+    arbiter_configured: bool | None
+    arbiter_required: bool | None
+    arbiter_connected: bool | None
+    upgrade_state: str | None
+    allocated_bytes: int | None
+    used_bytes: int | None
+    free_bytes: int | None
+    stored_vm_data_bytes: int | None
+    capacity_savings_bytes: int | None
+    efficiency_ratio: str | None
+    deduplication_ratio: str | None
+    compression_ratio: str | None
+    time_zone: str | None
+
+
+class HciHostOut(_HciOwned):
+    cluster: str | None
+    model: str | None
+    version: str | None
+    state: str | None
+    upgrade_state: str | None
+    can_rollback: bool | None
+    current_feature_level: int | None
+    potential_feature_level: int | None
+    management_ip: str | None
+    storage_ip: str | None
+    federation_ip: str | None
+    virtual_controller_name: str | None
+    hypervisor_management_system: str | None
+    hypervisor_management_system_name: str | None
+    compute_cluster_name: str | None
+    allocated_bytes: int | None
+    used_bytes: int | None
+    free_bytes: int | None
+    serial_number: str | None
+    manufacturer: str | None
+    firmware_revision: str | None
+    hardware_status: str | None
+    raid_status: str | None
+    battery_status: str | None
+    disks: list[dict]
+    hardware_error: str | None
+    # The same node as a hypervisor host of a virtualisation manager, when found.
+    compute_host_id: int | None = None
+    compute_host: str | None = None
+
+
+class HciDatastoreOut(_HciOwned):
+    cluster: str | None
+    size_bytes: int | None
+    policy: str | None
+    single_replica: bool | None
+    mount_directory: str | None
+
+
+class HciFinding(BaseModel):
+    severity: str  # error | warning | ok
+    area: str  # version | arbiter | controller | federation | storage | hardware
+    target: str
+    message: str
+    check: str
+
+
+class HciFederation(BaseModel):
+    device_id: int
+    hostname: str
+    management_ip: str
+    version: str | None  # lowest OmniStack version of its nodes
+    versions: list[str]
+    status: str
+    last_discovered_at: datetime | None
+    last_discovery_error: str | None
+    clusters: int
+    hosts: int
+    errors: int
+    warnings: int
+    checks: list[HciFinding]
+
+
+class HciOverview(BaseModel):
+    federations: list[HciFederation]
+    clusters: list[HciClusterOut]
+    hosts: list[HciHostOut]
+    datastores: list[HciDatastoreOut]

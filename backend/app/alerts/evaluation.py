@@ -227,11 +227,49 @@ async def _san_conditions(db: AsyncSession) -> list[Condition]:
     ]
 
 
+async def _hci_conditions(db: AsyncSession) -> list[Condition]:
+    """The SimpliVity checks in error or warning, one alert per check and target."""
+    from app.compute import hci
+    from app.compute.drivers import HCI_PLATFORMS
+    from app.models import HciCluster, HciDatastore, HciHost
+
+    settings = get_settings()
+    out: list[Condition] = []
+    devices = (await db.scalars(select(Device).where(Device.api_platform.in_(HCI_PLATFORMS)))).all()
+    for d in devices:
+
+        async def rows(model, device=d):
+            return list(await db.scalars(select(model).where(model.device_id == device.id)))
+
+        findings = hci.checks(
+            await rows(HciCluster),
+            await rows(HciHost),
+            await rows(HciDatastore),
+            settings.storage_max_pool_usage_percent,
+            settings.alert_pool_critical_percent,
+        )
+        for f in findings:
+            if f.severity == "ok":
+                continue
+            out.append(
+                Condition(
+                    f"hci:{d.id}:{f.check}",
+                    AlertCategory.HCI,
+                    AlertSeverity.CRITICAL if f.severity == "error" else AlertSeverity.WARNING,
+                    f"SimpliVity {f.target}: {f.message}",
+                    f"{f.area} check on federation {d.hostname}",
+                    device=d,
+                )
+            )
+    return out
+
+
 async def current_conditions(db: AsyncSession) -> list[Condition]:
     return [
         *(await _device_conditions(db)),
         *(await _job_conditions(db)),
         *(await _san_conditions(db)),
+        *(await _hci_conditions(db)),
     ]
 
 
