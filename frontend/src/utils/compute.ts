@@ -1,11 +1,19 @@
 import type { ComputeConnection, ConnectionStatus, HostNic, PowerState } from "../types/api";
 
 /** The virtualisation platforms a device can be discovered through. */
-export const COMPUTE_PLATFORMS = ["vmware_vcenter"] as const;
+export const COMPUTE_PLATFORMS = ["vmware_vcenter", "microsoft_hyperv"] as const;
 
 export const PLATFORM_LABEL: Record<string, string> = {
   vmware_vcenter: "VMware vCenter / ESXi",
+  microsoft_hyperv: "Microsoft Hyper-V (WinRM)",
   netapp_ontap: "NetApp ONTAP",
+};
+
+/** The API port each platform listens on by default (Hyper-V: WinRM over HTTPS). */
+export const DEFAULT_API_PORT: Record<string, number> = {
+  vmware_vcenter: 443,
+  microsoft_hyperv: 5986,
+  netapp_ontap: 443,
 };
 
 export function isComputePlatform(platform: string | null | undefined): boolean {

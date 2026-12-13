@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     # SSH host keys: tofu remembers the key of the first login and refuses a different one;
     # strict only connects to devices whose key is already known; off accepts any key.
     ssh_host_key_policy: Literal["tofu", "strict", "off"] = "tofu"
+    # Hyper-V: WinRM authentication (ntlm for domain or local accounts; basic needs
+    # AllowUnencrypted off and Basic on in the WinRM service; kerberos needs a krb5 setup).
+    winrm_auth: Literal["ntlm", "basic", "kerberos", "credssp"] = "ntlm"
 
     # Jobs and firmware upgrades
     job_require_approval: bool = True  # dry runs never need approval

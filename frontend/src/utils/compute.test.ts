@@ -30,6 +30,7 @@ const conn = (over: Partial<ComputeConnection> = {}): ComputeConnection => ({
 describe("compute helpers", () => {
   it("knows the virtualisation platforms", () => {
     expect(isComputePlatform("vmware_vcenter")).toBe(true);
+    expect(isComputePlatform("microsoft_hyperv")).toBe(true);
     expect(isComputePlatform("netapp_ontap")).toBe(false);
     expect(isComputePlatform(null)).toBe(false);
   });

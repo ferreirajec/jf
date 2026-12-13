@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from app.compute.base import ComputeError
+from app.compute.hyperv import HypervDriver
 from app.compute.vcenter import VcenterDriver
 
-DRIVERS = {VcenterDriver.platform: VcenterDriver}
+DRIVERS = {VcenterDriver.platform: VcenterDriver, HypervDriver.platform: HypervDriver}
 
 # Default API port of each platform, for the device form.
-DEFAULT_PORTS = {VcenterDriver.platform: 443}
+DEFAULT_PORTS = {VcenterDriver.platform: 443, HypervDriver.platform: 5986}
 
 
 def compute_platforms() -> list[str]:
@@ -27,4 +28,8 @@ def driver_for(
     cls = DRIVERS.get(platform)
     if cls is None:
         raise ComputeError(f"no virtualisation driver for platform {platform!r}")
+    if cls is HypervDriver:
+        from app.core.config import get_settings
+
+        return cls(host, port, username, password, verify_tls, timeout, get_settings().winrm_auth)
     return cls(host, port, username, password, verify_tls, timeout)

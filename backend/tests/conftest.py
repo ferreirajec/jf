@@ -47,6 +47,11 @@ async def clean_tables():
             "job_targets",
             "jobs",
             "firmware_images",
+            "compute_vms",
+            "compute_hosts",
+            "compute_clusters",
+            "compute_datastores",
+            "compute_networks",
             "san_zones",
             "san_logins",
             "san_ports",
@@ -253,5 +258,21 @@ def vcsim_server():
             pytest.fail("vcsim not found and REQUIRE_VCSIM is set")
         pytest.skip("vcsim (govmomi vCenter simulator) not installed")
     running = vcsim.start()
+    yield running
+    running.stop()
+
+
+# --- WinRM (Hyper-V) simulator ------------------------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def winrm_server():
+    from tests import winrmsim
+
+    if winrmsim.pwsh() is None:
+        if os.environ.get("REQUIRE_PWSH"):
+            pytest.fail("pwsh not found and REQUIRE_PWSH is set")
+        pytest.skip("PowerShell (pwsh) not installed")
+    running = winrmsim.start()
     yield running
     running.stop()
