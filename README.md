@@ -790,11 +790,11 @@ cd backend && python -m tests.ontapsim --port 8443
 Crie o equipamento com IP `127.0.0.1` (ou o IP da máquina, se a aplicação correr em Docker), porta
 API `8443` e **Verify TLS certificate** desligado.
 
-## Inventário de computação (VMware vCenter, Microsoft Hyper-V)
+## Inventário de computação (VMware vCenter, Microsoft Hyper-V, HPE Morpheus VM Essentials)
 
 A página **Compute** mostra o que os gestores de virtualização reportam e como os hosts estão
-ligados ao resto do datacenter. É só de leitura: a DCM nunca altera nada no vCenter nem nos
-hosts Hyper-V.
+ligados ao resto do datacenter. É só de leitura: a DCM nunca altera nada no vCenter, nos
+hosts Hyper-V nem no Morpheus.
 
 **1. Ligar o vCenter** (ou um ESXi isolado).
 - Em **Credentials**, crie uma credencial do tipo **API** com um utilizador do vSphere. Chega um
@@ -899,7 +899,42 @@ cd backend && python -m tests.winrmsim --port 5986
 
 Os testes que o usam são ignorados sem `pwsh` (na CI é obrigatório).
 
-HPE Morpheus VM Essentials vem a seguir, com o mesmo modelo de dados.
+### HPE Morpheus VM Essentials
+
+A DCM lê o gestor do HPE Morpheus VM Essentials (a mesma API REST do HPE Morpheus Enterprise)
+por HTTPS, só com pedidos GET depois do login.
+
+**1. Ligar o gestor.**
+- No Morpheus, crie um utilizador para a DCM com um papel que só dê leitura à infraestrutura
+  (clusters, hosts, VMs e redes).
+- Em **Credentials**, crie uma credencial do tipo **API** com esse utilizador e a password. A DCM
+  pede um token OAuth (`/oauth/token`, cliente `morph-api`) a cada descoberta e não o guarda.
+- Crie o equipamento do tipo `hypervisor` com o IP ou nome do gestor, a credencial em
+  **API credential** e a plataforma **HPE Morpheus VM Essentials** (`hpe_morpheus`). A porta é a
+  443.
+- **Verify TLS certificate**: o gestor traz normalmente um certificado autoassinado. Instale um
+  certificado de uma CA em que a DCM confie ou desligue a verificação.
+
+| O quê | Dados |
+|---|---|
+| Clusters | clusters HVM (`mvm-cluster`) e KVM, os hosts e a memória total; clusters de Kubernetes ou Docker no mesmo gestor ficam de fora |
+| Hosts | nome, cloud, cluster, CPU (sockets e cores), memória, sistema operativo, estado, IP de gestão, interfaces com MAC |
+| VMs | estado, host, cluster, sistema operativo, hostname, IPs, vCPU, memória, discos (tamanho e datastore), placas de rede (MAC e rede), agente do Morpheus |
+| Datastores | dos clusters: tipo (GFS2, NFS…), capacidade e espaço livre, hosts |
+| Redes | nome, tipo e VLAN |
+
+A API do Morpheus não dá números de série nem HBAs. Por isso as ligações vêm do lado dos switches
+(o MAC das interfaces dos hosts na tabela de vizinhos LLDP/CDP), e o host só é ligado a um
+servidor físico se tiver o mesmo nome.
+
+Para experimentar sem Morpheus, há um simulador da API (as respostas seguem o SDK Go e a CLI
+oficiais da Morpheus, com listas paginadas):
+
+```bash
+cd backend && python -m tests.morpheussim --port 9443
+# cluster hvm-prod (hvm01, hvm02), host KVM isolado, 5 VMs, datastores GFS2 e NFS
+# utilizador dcm-reader, password morpheus-pass-4417, certificado autoassinado
+```
 
 ## Estrutura
 
@@ -909,7 +944,7 @@ backend/    FastAPI, SQLAlchemy 2 (async), Alembic, structlog, Celery, pysnmp, t
   app/discovery/   cliente SNMP e serviço de descoberta
   app/jobs/        jobs, aprovações e upgrades de firmware por SSH
   app/storage/     cliente REST do ONTAP, inventário de storage e jobs de provisionamento
-  app/compute/     gestores de virtualização (vCenter, Hyper-V), inventário de computação e ligações
+  app/compute/     gestores de virtualização (vCenter, Hyper-V, Morpheus), inventário de computação e ligações
   app/workers/     tarefas Celery (descoberta, redescoberta periódica, jobs)
 frontend/   React 18, TypeScript, Vite, Tailwind, TanStack Query, Zustand
 scripts/    smoke-test.sh
@@ -976,5 +1011,5 @@ scripts/    smoke-test.sh
 9. ~~Alertas e notificações (e-mail, Teams, Slack)~~
 9b. ~~SAN Fibre Channel (Brocade, Cisco MDS): portas, logins, zoning, redundância de fabric~~
 10. ~~Auditoria e verificação das host keys SSH; credenciais no HashiCorp Vault; gestão de utilizadores locais~~ (LDAP/OIDC fica para mais tarde)
-10b. Inventário de computação: ~~VMware vCenter~~, ~~Hyper-V~~, HPE Morpheus VM Essentials
+10b. ~~Inventário de computação: VMware vCenter, Hyper-V, HPE Morpheus VM Essentials~~
 11. HTTPS, Helm, Prometheus/Grafana

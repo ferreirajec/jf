@@ -715,7 +715,8 @@ export function ComputePage() {
           No virtualisation manager yet. Add the vCenter (or a standalone ESXi host) as a device of type{" "}
           <code>hypervisor</code> with an API credential (a read-only vSphere user is enough), API platform{" "}
           <code>vmware_vcenter</code> and port 443; or a Hyper-V host or failover cluster node with API platform{" "}
-          <code>microsoft_hyperv</code> and port 5986 (WinRM over HTTPS). Then run a discovery.
+          <code>microsoft_hyperv</code> and port 5986 (WinRM over HTTPS); or the HPE Morpheus VM Essentials
+          manager with API platform <code>hpe_morpheus</code> and port 443. Then run a discovery.
         </p>
       ) : (
         <>

@@ -276,3 +276,23 @@ def winrm_server():
     running = winrmsim.start()
     yield running
     running.stop()
+
+
+# --- HPE Morpheus simulator ---------------------------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def morpheus_server():
+    from tests import morpheussim
+
+    # Two records per page, so every listing goes through the pages.
+    running = morpheussim.start(page_size=2)
+    yield running
+    running.stop()
+
+
+@pytest.fixture
+def morpheus_sim(morpheus_server):
+    morpheus_server.state.reset()
+    yield morpheus_server
+    morpheus_server.state.reset()

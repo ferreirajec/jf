@@ -340,6 +340,14 @@ if [ -n "${HYPERV_HOST:-}" ]; then
     "$HYPERV_PASSWORD" "${HYPERV_VERIFY_TLS:-true}" microsoft_hyperv Microsoft
 fi
 
+# Optional: HPE Morpheus VM Essentials (or Morpheus Enterprise) over its REST API (or the
+# simulator: python -m tests.morpheussim). Set MORPHEUS_HOST, MORPHEUS_USER and
+# MORPHEUS_PASSWORD (and MORPHEUS_PORT, MORPHEUS_VERIFY_TLS=false for a self-signed certificate).
+if [ -n "${MORPHEUS_HOST:-}" ]; then
+  compute_check "morpheus-$HOST" "$MORPHEUS_HOST" "${MORPHEUS_PORT:-443}" "$MORPHEUS_USER" \
+    "$MORPHEUS_PASSWORD" "${MORPHEUS_VERIFY_TLS:-true}" hpe_morpheus HPE
+fi
+
 # Optional: an SSH credential whose secret is in Vault (the app must have VAULT_ADDR...).
 # Set VAULT_SSH_PATH to a KV secret with username/password for SSH_HOST:SSH_PORT.
 if [ -n "${VAULT_SSH_PATH:-}" ] && [ -n "${SSH_HOST:-}" ]; then

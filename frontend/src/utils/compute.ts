@@ -1,11 +1,12 @@
 import type { ComputeConnection, ConnectionStatus, HostNic, PowerState } from "../types/api";
 
 /** The virtualisation platforms a device can be discovered through. */
-export const COMPUTE_PLATFORMS = ["vmware_vcenter", "microsoft_hyperv"] as const;
+export const COMPUTE_PLATFORMS = ["vmware_vcenter", "microsoft_hyperv", "hpe_morpheus"] as const;
 
 export const PLATFORM_LABEL: Record<string, string> = {
   vmware_vcenter: "VMware vCenter / ESXi",
   microsoft_hyperv: "Microsoft Hyper-V (WinRM)",
+  hpe_morpheus: "HPE Morpheus VM Essentials",
   netapp_ontap: "NetApp ONTAP",
 };
 
@@ -13,6 +14,7 @@ export const PLATFORM_LABEL: Record<string, string> = {
 export const DEFAULT_API_PORT: Record<string, number> = {
   vmware_vcenter: 443,
   microsoft_hyperv: 5986,
+  hpe_morpheus: 443,
   netapp_ontap: 443,
 };
 
