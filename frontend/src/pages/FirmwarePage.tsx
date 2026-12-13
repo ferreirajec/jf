@@ -15,7 +15,7 @@ import {
 import { formatDate } from "../utils/format";
 import { canManageFirmware, canRequestJobs } from "../utils/roles";
 
-const DEVICE_TYPES: DeviceType[] = ["switch", "router", "firewall", "san-switch", "storage", "server", "other"];
+const DEVICE_TYPES: DeviceType[] = ["switch", "router", "firewall", "san-switch", "storage", "server", "hypervisor", "other"];
 
 interface FormState {
   name: string;

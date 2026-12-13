@@ -27,6 +27,7 @@ export function useDiscovery(deviceId: number) {
       qc.invalidateQueries({ queryKey: ["firmware"] });
       qc.invalidateQueries({ queryKey: ["devices"] });
       qc.invalidateQueries({ queryKey: ["storage"] });
+      qc.invalidateQueries({ queryKey: ["compute"] });
     }
   }, [latest?.status, deviceId, qc]);
 

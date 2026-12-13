@@ -282,6 +282,48 @@ print(json.dumps({"device_id": s["device_id"], "operation": "create-volume", "sv
   echo "  OK"
 fi
 
+# Optional: virtualisation manager over its API (VMware vCenter / ESXi, or govmomi's vcsim:
+# python -m tests.vcsim). Set VCENTER_HOST, VCENTER_USER and VCENTER_PASSWORD (and
+# VCENTER_PORT, VCENTER_VERIFY_TLS=false for a self-signed certificate). Read only.
+if [ -n "${VCENTER_HOST:-}" ]; then
+  echo "Compute inventory from $VCENTER_HOST:${VCENTER_PORT:-443}:"
+  CRED=$(VC_CRED_NAME="vcenter-$HOST" python3 -c '
+import json, os
+print(json.dumps({"name": os.environ["VC_CRED_NAME"], "kind": "api",
+                  "username": os.environ["VCENTER_USER"], "password": os.environ["VCENTER_PASSWORD"]}))' |
+    curl -fsS -X POST "$API/credentials" -H "Authorization: Bearer $TOKEN" \
+      -H 'Content-Type: application/json' -d @- |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  DEV=$(curl -fsS -X POST "$API/devices" -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' \
+    -d "{\"hostname\":\"vcenter-$HOST\",\"management_ip\":\"$VCENTER_HOST\",\"vendor\":\"VMware\",\"device_type\":\"hypervisor\",\"api_platform\":\"vmware_vcenter\",\"api_credential_id\":$CRED,\"api_port\":${VCENTER_PORT:-443},\"api_verify_tls\":${VCENTER_VERIFY_TLS:-true}}" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  curl -fsS -X POST "$API/devices/$DEV/discover" -H "Authorization: Bearer $TOKEN" >/dev/null
+  STATUS=pending
+  for _ in $(seq 1 60); do
+    STATUS=$(curl -fsS "$API/devices/$DEV/discovery-runs" -H "Authorization: Bearer $TOKEN" |
+      python3 -c 'import json,sys; r=json.load(sys.stdin)[0]; print(r["status"]); r["error"] and print(r["error"], file=sys.stderr)')
+    [ "$STATUS" = success ] || [ "$STATUS" = failed ] && break
+    sleep 2
+  done
+  echo "  run: $STATUS"
+  [ "$STATUS" = success ]
+  curl -fsS "$API/compute/summary" -H "Authorization: Bearer $TOKEN" | DEV=$DEV python3 -c '
+import json, os, sys
+s = json.load(sys.stdin)
+m = next(m for m in s["managers"] if m["device_id"] == int(os.environ["DEV"]))
+print("  ", m["hostname"], m["model"], m["version"], "-", m["clusters"], "cluster(s),", m["hosts"],
+      "host(s),", m["vms"], "VM(s)")
+assert m["hosts"] > 0'
+  curl -fsS "$API/compute/vms?device_id=$DEV&limit=1" -H "Authorization: Bearer $TOKEN" |
+    python3 -c 'import json,sys; v=json.load(sys.stdin); print("   first VM:", v["items"][0]["name"] if v["items"] else "-", "of", v["total"])'
+  curl -fsS "$API/compute/connections?device_id=$DEV" -H "Authorization: Bearer $TOKEN" |
+    python3 -c 'import json,sys; c=json.load(sys.stdin); print("   connections:", len(c), "(" + str(sum(x["status"] == "matched" for x in c)), "matched)")'
+  curl -fsS -X DELETE "$API/devices/$DEV" -H "Authorization: Bearer $TOKEN"
+  curl -fsS -X DELETE "$API/credentials/$CRED" -H "Authorization: Bearer $TOKEN"
+  echo "  OK"
+fi
+
 # Optional: an SSH credential whose secret is in Vault (the app must have VAULT_ADDR...).
 # Set VAULT_SSH_PATH to a KV secret with username/password for SSH_HOST:SSH_PORT.
 if [ -n "${VAULT_SSH_PATH:-}" ] && [ -n "${SSH_HOST:-}" ]; then

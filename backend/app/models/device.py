@@ -18,6 +18,7 @@ class DeviceType(enum.StrEnum):
     SAN_SWITCH = "san-switch"
     STORAGE = "storage"
     SERVER = "server"
+    HYPERVISOR = "hypervisor"  # virtualisation manager: vCenter, Hyper-V, HPE VME
     OTHER = "other"
 
 
@@ -74,7 +75,7 @@ class Device(Base):
         ForeignKey("credentials.id", ondelete="RESTRICT"), index=True
     )
     api_port: Mapped[int] = mapped_column(default=443, server_default="443")
-    api_platform: Mapped[str | None] = mapped_column(String(32))  # e.g. netapp_ontap
+    api_platform: Mapped[str | None] = mapped_column(String(32))  # netapp_ontap, vmware_vcenter…
     api_verify_tls: Mapped[bool] = mapped_column(default=True, server_default="1")
 
     # Health: worst status of the last readings (ok, warning, critical, unknown).

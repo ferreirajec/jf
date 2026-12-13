@@ -27,13 +27,23 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e '.[dev]'
+      - name: Install vcsim (govmomi vCenter simulator, pinned and checksum-verified)
+        run: |
+          curl -fsSL -o /tmp/vcsim.tgz \
+            https://github.com/vmware/govmomi/releases/download/v0.56.2/vcsim_Linux_x86_64.tar.gz
+          echo "4c79fd49d94ffdb7a9095350ff71f38e77e90036bd0bc26b50362219ac88fd13  /tmp/vcsim.tgz" | sha256sum -c -
+          sudo tar -xzf /tmp/vcsim.tgz -C /usr/local/bin vcsim
+          vcsim -h 2>&1 | head -1
       - run: ruff check . && ruff format --check .
       - name: Tests (SQLite)
         run: pytest -q
+        env:
+          REQUIRE_VCSIM: "1"
       - name: Tests (Postgres)
         run: pytest -q
         env:
           TEST_DATABASE_URL: postgresql+asyncpg://dcm:dcm@localhost:5432/dcm
+          REQUIRE_VCSIM: "1"
 
   frontend:
     runs-on: ubuntu-latest
@@ -78,12 +88,21 @@ jobs:
           cd backend && python -m tests.ontapsim --host 0.0.0.0 --port 8443 > /tmp/ontapsim.log 2>&1 &
           for _ in $(seq 1 20); do grep -q "listening" /tmp/ontapsim.log && break; sleep 1; done
           cat /tmp/ontapsim.log
-      - name: Smoke test (web, API, worker, SNMP, SSH, SAN and API discovery, firmware and storage pre-checks)
+      - name: Start vCenter simulator (govmomi vcsim) on the host
+        run: |
+          curl -fsSL -o /tmp/vcsim.tgz \
+            https://github.com/vmware/govmomi/releases/download/v0.56.2/vcsim_Linux_x86_64.tar.gz
+          echo "4c79fd49d94ffdb7a9095350ff71f38e77e90036bd0bc26b50362219ac88fd13  /tmp/vcsim.tgz" | sha256sum -c -
+          sudo tar -xzf /tmp/vcsim.tgz -C /usr/local/bin vcsim
+          cd backend && python -m tests.vcsim --host 0.0.0.0 --port 8989 > /tmp/vcsim.log 2>&1 &
+          for _ in $(seq 1 20); do grep -q "listening" /tmp/vcsim.log && break; sleep 1; done
+          cat /tmp/vcsim.log
+      - name: Smoke test (web, API, worker, SNMP, SSH, SAN, storage and vCenter discovery, firmware and storage pre-checks)
         run: |
           # The host, as seen from the worker container, is its network gateway.
           GATEWAY=$(docker inspect "$(docker compose ps -q worker)" \
             -f '{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}')
-          export SNMP_HOST=$GATEWAY SSH_HOST=$GATEWAY ONTAP_HOST=$GATEWAY
+          export SNMP_HOST=$GATEWAY SSH_HOST=$GATEWAY ONTAP_HOST=$GATEWAY VCENTER_HOST=$GATEWAY
           scripts/smoke-test.sh
         env:
           ADMIN_PASSWORD: change-me-now
@@ -103,6 +122,11 @@ jobs:
           ONTAP_USER: admin
           ONTAP_PASSWORD: netapp123!
           ONTAP_VERIFY_TLS: "false"
+          # tests/vcsim.py: govmomi's vcsim, self-signed certificate
+          VCENTER_PORT: "8989"
+          VCENTER_USER: svc-dcm-reader
+          VCENTER_PASSWORD: vcsim-pass-7731
+          VCENTER_VERIFY_TLS: "false"
       - name: Logs
         if: always()
         run: docker compose logs --no-color

@@ -11,8 +11,10 @@ import { useDiscovery } from "../hooks/useDiscovery";
 import { api } from "../services/api";
 import type { DeviceUpdate } from "../types/api";
 import { DeviceAlerts } from "../components/DeviceAlerts";
+import { ComputeSection } from "../components/ComputeSection";
 import { SanSection } from "../components/SanSection";
 import { StorageSection } from "../components/StorageSection";
+import { isComputePlatform, PLATFORM_LABEL } from "../utils/compute";
 import { credentialSummary, formatDate, formatUptime, hasCredential } from "../utils/format";
 import { canEditDevices } from "../utils/roles";
 
@@ -211,13 +213,15 @@ export function DeviceDetailPage() {
           <label>
             API platform
             <select
-              className="mt-1 block w-36 rounded border px-2 py-1"
+              className="mt-1 block w-56 rounded border px-2 py-1"
               value={d.api_platform ?? ""}
               onChange={(e) => update.mutate({ api_platform: e.target.value || null })}
             >
               <option value="">default (netapp_ontap)</option>
               {apiPlatforms.data?.map((p) => (
-                <option key={p}>{p}</option>
+                <option key={p} value={p}>
+                  {PLATFORM_LABEL[p] ? `${PLATFORM_LABEL[p]} (${p})` : p}
+                </option>
               ))}
             </select>
           </label>
@@ -257,7 +261,11 @@ export function DeviceDetailPage() {
 
       <HealthSection deviceId={id} />
 
-      {(d.api_credential_id != null || d.device_type === "storage") && <StorageSection deviceId={id} />}
+      {isComputePlatform(d.api_platform) || d.device_type === "hypervisor" ? (
+        <ComputeSection deviceId={id} />
+      ) : (
+        (d.api_credential_id != null || d.device_type === "storage") && <StorageSection deviceId={id} />
+      )}
       {d.device_type === "san-switch" && <SanSection deviceId={id} />}
 
       <FirmwareSection deviceId={id} />

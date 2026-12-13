@@ -790,6 +790,61 @@ cd backend && python -m tests.ontapsim --port 8443
 Crie o equipamento com IP `127.0.0.1` (ou o IP da máquina, se a aplicação correr em Docker), porta
 API `8443` e **Verify TLS certificate** desligado.
 
+## Inventário de computação (VMware vCenter)
+
+A página **Compute** mostra o que os gestores de virtualização reportam e como os hosts estão
+ligados ao resto do datacenter. É só de leitura: a DCM nunca altera nada no vCenter.
+
+**1. Ligar o vCenter** (ou um ESXi isolado).
+- Em **Credentials**, crie uma credencial do tipo **API** com um utilizador do vSphere. Chega um
+  utilizador com o papel *Read-only* propagado a partir da raiz do inventário. A password é guardada
+  cifrada (ou no Vault).
+- Crie o equipamento do tipo `hypervisor` com o IP ou nome do vCenter, escolha a credencial em
+  **API credential** e a plataforma **VMware vCenter / ESXi** (`vmware_vcenter`). A porta é a 443.
+- **Verify TLS certificate** está ligado por omissão. O vCenter usa muitas vezes o certificado da
+  própria VMCA: instale essa CA no servidor da DCM ou desligue a verificação só numa rede de gestão
+  de confiança.
+- **Discover now** lê pela API do vSphere (pyVmomi, uma leitura paginada por tipo de objeto e por
+  datacenter, por isso aguenta vCenters grandes):
+
+| O quê | Dados |
+|---|---|
+| Clusters | hosts, CPU e memória totais, HA e DRS |
+| Hosts ESXi | fabricante, modelo, número de série, CPU, memória, versão do ESXi, estado (ligado, manutenção, desligado do vCenter), IP de gestão, NICs físicas (MAC, velocidade, link, vSwitch/DVS e o vizinho CDP/LLDP), HBAs (FC com WWPN/WWNN, iSCSI com IQN, locais) |
+| VMs | estado, host, cluster, pasta, sistema operativo, nome e IPs do guest (com VMware Tools), vCPU, memória, discos (tamanho, datastore, thin/thick), placas de rede (MAC, port group), espaço usado e provisionado, templates à parte |
+| Datastores | tipo (VMFS, NFS, vSAN, local), capacidade e ocupação, export NFS, LUNs (naa.…) do VMFS, hosts que o montam |
+| Redes | port groups standard e distribuídos, switch, VLAN (ou trunk) |
+
+**2. Ligações.** O separador **Connections** cruza o inventário do vCenter com o que já foi
+descoberto noutros equipamentos:
+
+| Ligação | Como é encontrada |
+|---|---|
+| NIC do host → porta do switch | CDP/LLDP visto pelo ESXi; e/ou a tabela de vizinhos LLDP/CDP do switch (pelo nome do host e vmnic, ou pelo MAC). ✓✓ quando os dois lados concordam |
+| HBA FC → porta do switch SAN | o WWPN da HBA no name server (FLOGI) dos switches Brocade/MDS |
+| Datastore NFS → volume | o caminho da export igual ao junction path de um volume ONTAP |
+| Datastore VMFS → LUN | o id do disco `naa.600a0980…` é o número de série do LUN ONTAP |
+| Host → servidor físico | o número de série do host igual ao de um equipamento do tipo `server` |
+
+Cada linha mostra *matched*, *unmatched* (o outro lado ainda não foi descoberto), *down* (NIC
+sem link, HBA offline) ou *ambiguous* (o mesmo caminho NFS em vários volumes). Para o ESXi ver os
+vizinhos, o CDP ou LLDP tem de estar ativo nos vSwitches/DVS (por omissão o vSwitch standard só
+escuta CDP).
+
+Para experimentar sem vCenter, use o vcsim, o simulador oficial do govmomi (um binário Go:
+`vcsim_Linux_x86_64.tar.gz` em github.com/vmware/govmomi/releases, versão v0.56.2 na CI):
+
+```bash
+cd backend && python -m tests.vcsim --port 8989
+# datacenter DC0, cluster DC0_C0 (2 hosts), host isolado DC0_H0, 4 VMs, DVS0
+# utilizador svc-dcm-reader, password vcsim-pass-7731, certificado autoassinado
+```
+
+Os testes do backend que usam o vcsim procuram-no em `$VCSIM`, no `PATH` ou em
+`/var/tmp/vcsim/vcsim` e são ignorados se não existir (na CI é obrigatório).
+
+Hyper-V e HPE Morpheus VM Essentials vêm a seguir, com o mesmo modelo de dados.
+
 ## Estrutura
 
 ```
@@ -798,6 +853,7 @@ backend/    FastAPI, SQLAlchemy 2 (async), Alembic, structlog, Celery, pysnmp, t
   app/discovery/   cliente SNMP e serviço de descoberta
   app/jobs/        jobs, aprovações e upgrades de firmware por SSH
   app/storage/     cliente REST do ONTAP, inventário de storage e jobs de provisionamento
+  app/compute/     gestores de virtualização (vCenter), inventário de computação e ligações
   app/workers/     tarefas Celery (descoberta, redescoberta periódica, jobs)
 frontend/   React 18, TypeScript, Vite, Tailwind, TanStack Query, Zustand
 scripts/    smoke-test.sh
@@ -847,6 +903,7 @@ scripts/    smoke-test.sh
 | GET/POST/PATCH/DELETE | `/api/v1/notification-channels[/{id}]`, POST `/notification-channels/{id}/test` | admin |
 | POST | `/api/v1/storage/systems/{id}/readiness` | admin, operator, engineers, automation |
 | GET | `/api/v1/san/fabrics`, `/san/switches`, `/san/switches/{id}`, `/san/logins` (filtros: `q`, `kind`), `/san/zones` (filtro: `q`), `/san/redundancy` | autenticado |
+| GET | `/api/v1/compute/summary`, `/compute/clusters`, `/compute/hosts[/{id}]` (filtros: `device_id`, `cluster`, `q`), `/compute/vms[/{id}]` (filtros: `device_id`, `cluster`, `host`, `datastore`, `network`, `power_state`, `templates`, `q`, `limit`, `offset`), `/compute/datastores`, `/compute/networks`, `/compute/connections` (filtros: `device_id`, `kind`, `host`) | autenticado |
 | GET | `/api/v1/audit` (filtros: `user`, `action`, `outcome`, `target_type`, `target_id`, `since`, `until`, `q`, `limit`, `offset`), `/audit/actions`, `/audit/export.csv` | admin, auditor |
 | GET | `/api/v1/health`, `/health/live`, `/health/ready` | público |
 
@@ -863,4 +920,5 @@ scripts/    smoke-test.sh
 9. ~~Alertas e notificações (e-mail, Teams, Slack)~~
 9b. ~~SAN Fibre Channel (Brocade, Cisco MDS): portas, logins, zoning, redundância de fabric~~
 10. ~~Auditoria e verificação das host keys SSH; credenciais no HashiCorp Vault; gestão de utilizadores locais~~ (LDAP/OIDC fica para mais tarde)
+10b. Inventário de computação: ~~VMware vCenter~~, Hyper-V, HPE Morpheus VM Essentials
 11. HTTPS, Helm, Prometheus/Grafana

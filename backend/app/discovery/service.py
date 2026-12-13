@@ -11,6 +11,8 @@ import structlog
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.compute.base import ComputeError
+from app.compute.service import discover_compute, is_compute, store_compute
 from app.core.config import get_settings
 from app.discovery.hostkeys import HostKey
 from app.discovery.snmp import SnmpAuth, SnmpClient, SnmpError, SnmpV2c, SnmpV3
@@ -206,12 +208,12 @@ async def run_discovery(db: AsyncSession, run_id: int) -> DiscoveryRun:
             assert credential is not None
             try:
                 await resolve(credential)
-                results.append(
-                    await asyncio.wait_for(discover_api(device, credential), timeout=180)
-                )
+                collect = discover_compute if is_compute(device.api_platform) else discover_api
+                # A large vCenter takes a while (the worker stops a task after 300 s).
+                results.append(await asyncio.wait_for(collect(device, credential), timeout=270))
             except VaultError as exc:
                 errors.append(f"API: Vault: {exc}")
-            except (StorageError, TimeoutError) as exc:
+            except (StorageError, ComputeError, TimeoutError) as exc:
                 errors.append(f"API: {exc or 'discovery timed out'}")
     except Exception as exc:  # unexpected: record it and keep the worker alive
         log.exception("discovery crashed")
@@ -289,6 +291,8 @@ async def _store(
         await store_storage(db, device, result.storage)
     if result.san is not None:
         await store_san(db, device, result.san)
+    if result.compute is not None:
+        await store_compute(db, device, result.compute)
     # A partial success keeps the failed method's error visible on the run.
     partial = "; ".join(errors) or None
     device.last_discovery_error = partial

@@ -9,6 +9,13 @@ from app.models.alert import (
     WebhookFormat,
 )
 from app.models.audit import AuditEvent
+from app.models.compute import (
+    ComputeCluster,
+    ComputeDatastore,
+    ComputeHost,
+    ComputeNetwork,
+    ComputeVm,
+)
 from app.models.credential import Credential, CredentialKind
 from app.models.device import Device, DeviceStatus, DeviceType, has_credentials
 from app.models.discovery import DeviceNeighbor, DiscoveryRun, RunStatus
@@ -38,6 +45,11 @@ __all__ = [
     "ChannelKind",
     "NotificationChannel",
     "WebhookFormat",
+    "ComputeCluster",
+    "ComputeDatastore",
+    "ComputeHost",
+    "ComputeNetwork",
+    "ComputeVm",
     "Credential",
     "CredentialKind",
     "Device",
