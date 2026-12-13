@@ -1,0 +1,74 @@
+Name: Et11
+Switchport: Enabled
+Administrative Mode: trunk
+Operational Mode: trunk
+MAC Address Learning: enabled
+Dot1q ethertype/TPID: 0x8100 (active)
+Dot1q VLAN Tag Required (Administrative/Operational): No/No
+Access Mode VLAN: 1 (default)
+Trunking Native Mode VLAN: 10 (MGMT)
+Administrative Native VLAN tagging: disabled
+Trunking VLANs Enabled: 10,20,100,110
+Static Trunk Groups:
+Dynamic Trunk Groups:
+Source interface filtering: enabled
+
+Name: Et12
+Switchport: Enabled
+Administrative Mode: trunk
+Operational Mode: trunk
+MAC Address Learning: enabled
+Dot1q ethertype/TPID: 0x8100 (active)
+Dot1q VLAN Tag Required (Administrative/Operational): No/No
+Access Mode VLAN: 1 (default)
+Trunking Native Mode VLAN: 10 (MGMT)
+Administrative Native VLAN tagging: disabled
+Trunking VLANs Enabled: 10,20,100,110
+Static Trunk Groups:
+Dynamic Trunk Groups:
+Source interface filtering: enabled
+
+Name: Et31
+Switchport: Enabled
+Administrative Mode: trunk
+Operational Mode: trunk
+MAC Address Learning: enabled
+Dot1q ethertype/TPID: 0x8100 (active)
+Dot1q VLAN Tag Required (Administrative/Operational): No/No
+Access Mode VLAN: 1 (default)
+Trunking Native Mode VLAN: 1 (default)
+Administrative Native VLAN tagging: disabled
+Trunking VLANs Enabled: 31
+Static Trunk Groups:
+Dynamic Trunk Groups:
+Source interface filtering: enabled
+
+Name: Et32
+Switchport: Enabled
+Administrative Mode: static access
+Operational Mode: static access
+MAC Address Learning: enabled
+Dot1q ethertype/TPID: 0x8100 (active)
+Dot1q VLAN Tag Required (Administrative/Operational): No/No
+Access Mode VLAN: 31 (iSCSI-B)
+Trunking Native Mode VLAN: 1 (default)
+Administrative Native VLAN tagging: disabled
+Trunking VLANs Enabled: ALL
+Static Trunk Groups:
+Dynamic Trunk Groups:
+Source interface filtering: enabled
+
+Name: Et49/1
+Switchport: Enabled
+Administrative Mode: trunk
+Operational Mode: trunk
+MAC Address Learning: enabled
+Dot1q ethertype/TPID: 0x8100 (active)
+Dot1q VLAN Tag Required (Administrative/Operational): No/No
+Access Mode VLAN: 1 (default)
+Trunking Native Mode VLAN: 1 (default)
+Administrative Native VLAN tagging: disabled
+Trunking VLANs Enabled: ALL
+Static Trunk Groups:
+Dynamic Trunk Groups:
+Source interface filtering: enabled

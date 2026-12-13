@@ -18,7 +18,7 @@ from app.models.compute import (
 )
 from app.models.credential import Credential, CredentialKind
 from app.models.device import Device, DeviceStatus, DeviceType, has_credentials
-from app.models.discovery import DeviceNeighbor, DiscoveryRun, RunStatus
+from app.models.discovery import DeviceNeighbor, DiscoveryRun, MacEntry, RunStatus, SwitchPort
 from app.models.hci import HciCluster, HciDatastore, HciHost
 from app.models.health import HealthSensor, HealthStatus
 from app.models.inventory import FirmwareBaseline, FirmwareChange, InventoryItem
@@ -58,6 +58,8 @@ __all__ = [
     "CredentialKind",
     "Device",
     "DeviceNeighbor",
+    "MacEntry",
+    "SwitchPort",
     "DeviceStatus",
     "DeviceType",
     "DiscoveryRun",

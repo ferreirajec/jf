@@ -114,6 +114,8 @@ class ConnectionOut(BaseModel):
     status: str
     vlans: list[str] = []
     roles: list[str] = []
+    switch_port: dict | None = None
+    issues: list[str] = []
 
 
 class ManagerSummary(BaseModel):

@@ -15,6 +15,7 @@ import { ComputeSection } from "../components/ComputeSection";
 import { SanSection } from "../components/SanSection";
 import { StorageSection } from "../components/StorageSection";
 import { HciSection } from "../components/HciSection";
+import { SwitchPortsSection } from "../components/SwitchPortsSection";
 import { isComputePlatform, PLATFORM_LABEL } from "../utils/compute";
 import { credentialSummary, formatDate, formatUptime, hasCredential } from "../utils/format";
 import { canEditDevices } from "../utils/roles";
@@ -276,6 +277,8 @@ export function DeviceDetailPage() {
       <JobsSection deviceId={id} />
 
       <HardwareSection deviceId={id} />
+
+      <SwitchPortsSection deviceId={id} />
 
       <section className="rounded-lg bg-white p-4 shadow">
         <div className="mb-3 flex items-baseline justify-between">

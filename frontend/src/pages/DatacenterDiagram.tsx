@@ -20,6 +20,7 @@ import {
   LAYERS,
   STATUS_COLOR,
   edgeLabel,
+  edgeIssues,
   edgeStatus,
   edgeVlans,
   filterDatacenter,
@@ -30,6 +31,8 @@ import {
   spreadEnds,
   vlanText,
 } from "../utils/datacenter";
+
+const MISMATCH_COLOR = "#c026d3"; // VLAN mismatch between a host NIC and its switch port
 
 const nodeTypes = { dc: DcNodeCard, dcgroup: DcGroupBox, lane: LaneNode };
 const ARRANGERS: Role[] = ["admin", "operator", "network-engineer", "storage-engineer"];
@@ -135,6 +138,7 @@ export function DatacenterDiagram() {
       const flip = (pos.get(e.source)?.y ?? 0) > (pos.get(e.target)?.y ?? 0);
       const status = edgeStatus(e);
       const chosen = selection?.kind === "edge" && selection.id === e.id;
+      const mismatch = edgeIssues(e).length > 0;
       return {
         id: e.id,
         source: flip ? e.target : e.source,
@@ -149,7 +153,7 @@ export function DatacenterDiagram() {
         },
         zIndex: 1,
         style: {
-          stroke: chosen ? "#f59e0b" : status === "down" ? "#dc2626" : EDGE_COLOR[e.kind],
+          stroke: chosen ? "#f59e0b" : status === "down" ? "#dc2626" : mismatch ? MISMATCH_COLOR : EDGE_COLOR[e.kind],
           strokeWidth: 1 + Math.min(e.links.length, 4) * 0.6,
           strokeDasharray: status === "ok" ? (e.kind === "storage" ? "2 3" : undefined) : "6 4",
         },
@@ -462,6 +466,10 @@ function Legend() {
           <span className="inline-block w-8 border-t-2 border-dashed border-red-600" />
           link down
         </li>
+        <li className="flex items-center gap-2">
+          <span className="inline-block w-8 border-t-2" style={{ borderColor: MISMATCH_COLOR }} />
+          VLANs of the host not carried by the switch port
+        </li>
       </ul>
       <p className="text-xs">
         Click a box or a link for details, double-click a device to open it. Drag to arrange, then Save layout.
@@ -489,6 +497,11 @@ function Links({ data, id }: { data: Datacenter; id: string }) {
               {r.detail && ` · ${r.detail}`}
               {r.status !== "ok" && ` · ${r.status}`}
             </span>
+            {r.issues.map((i) => (
+              <span key={i} className="block text-fuchsia-800">
+                ⚠ {i}
+              </span>
+            ))}
           </li>
         ))}
       </ul>
@@ -520,6 +533,12 @@ function EdgeDetails({ edge, labelOf }: { edge: DcEdge; labelOf: (id: string) =>
                 <td className="py-1">
                   {(l.vlans ?? []).join(", ") || "untagged"}
                   {!!l.roles?.length && <span className="block text-slate-500">{l.roles.join(", ")}</span>}
+                  {l.switch_vlans && <span className="block text-slate-500">switch port: {l.switch_vlans}</span>}
+                  {(l.issues ?? []).map((i) => (
+                    <span key={i} className="block text-fuchsia-800">
+                      ⚠ {i}
+                    </span>
+                  ))}
                 </td>
               )}
               <td className="py-1">
@@ -604,6 +623,12 @@ function Ports({ node }: { node: DcNode }) {
                 ) : p.switch ? (
                   <>
                     {p.switch} <span className="font-mono">{p.switch_port}</span>
+                    {p.switch_vlans && <span className="block text-slate-500">{p.switch_vlans}</span>}
+                    {(p.issues ?? []).map((i) => (
+                      <span key={i} className="block text-fuchsia-800">
+                        ⚠ {i}
+                      </span>
+                    ))}
                   </>
                 ) : (
                   <span className="text-slate-400">not found</span>

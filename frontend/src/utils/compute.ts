@@ -70,6 +70,7 @@ const VIA_LABEL: Record<string, string> = {
   "fc-login": "FC login",
   "nfs-export": "NFS export",
   "lun-id": "LUN id",
+  "mac-table": "MAC table (switch)",
 };
 
 export function viaLabel(via: string[]): string {
@@ -91,6 +92,7 @@ export interface ConnectionCounts {
   total: number;
   matched: number;
   problems: number; // down, ambiguous
+  vlanIssues: number; // the switch port does not carry the host's VLANs
 }
 
 export function countConnections(rows: ComputeConnection[]): ConnectionCounts {
@@ -98,6 +100,7 @@ export function countConnections(rows: ComputeConnection[]): ConnectionCounts {
     total: rows.length,
     matched: rows.filter((c) => c.status === "matched").length,
     problems: rows.filter((c) => c.status === "down" || c.status === "ambiguous").length,
+    vlanIssues: rows.filter((c) => (c.issues?.length ?? 0) > 0).length,
   };
 }
 

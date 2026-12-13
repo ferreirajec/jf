@@ -1,3 +1,4 @@
+import re
 from typing import Annotated, Literal
 
 import structlog
@@ -17,10 +18,13 @@ from app.models import (
     DeviceType,
     DiscoveryRun,
     HealthSensor,
+    MacEntry,
+    SwitchPort,
 )
 from app.models.device import CREDENTIAL_COLUMNS, has_credentials
 from app.models.discovery import RunStatus
 from app.models.user import Role, User
+from app.netnames import normalize_port
 from app.schemas.device import DeviceCreate, DeviceOut, DevicePage, DeviceUpdate
 from app.schemas.discovery import (
     DeviceHealthOut,
@@ -28,7 +32,9 @@ from app.schemas.discovery import (
     DiscoveryRunOut,
     HealthSensorOut,
     HealthSummaryOut,
+    MacEntryOut,
     NeighborOut,
+    SwitchPortOut,
 )
 from app.storage.drivers import api_platforms
 
@@ -288,6 +294,55 @@ async def list_neighbors(db: DbSession, _: CurrentUser, device_id: int) -> list[
         .order_by(DeviceNeighbor.local_port)
     )
     return list(rows)
+
+
+def _natural(name: str | None) -> list:
+    """``Ethernet1/2`` before ``Ethernet1/10``."""
+    return [int(x) if x.isdigit() else x.lower() for x in re.split(r"(\d+)", name or "")]
+
+
+@router.get("/{device_id}/switchports", response_model=list[SwitchPortOut])
+async def list_switchports(db: DbSession, _: CurrentUser, device_id: int) -> list[SwitchPortOut]:
+    """The switch's ports with their VLAN configuration, what is plugged in (LLDP/CDP and
+    the hypervisor hosts) and whether the hosts' VLANs agree with the port."""
+    from app.compute import connections
+
+    await _get_or_404(db, device_id)
+    ports = {
+        normalize_port(p.name): SwitchPortOut(
+            name=p.name,
+            mode=p.mode,
+            access_vlan=p.access_vlan,
+            native_vlan=p.native_vlan,
+            allowed_vlans=p.allowed_vlans,
+            voice_vlan=p.voice_vlan,
+        )
+        for p in await db.scalars(select(SwitchPort).where(SwitchPort.device_id == device_id))
+    }
+    if not ports:
+        return []
+    for mac_port in await db.scalars(select(MacEntry.port).where(MacEntry.device_id == device_id)):
+        if (port := ports.get(normalize_port(mac_port))) is not None:
+            port.mac_count += 1
+    for n in await db.scalars(select(DeviceNeighbor).where(DeviceNeighbor.device_id == device_id)):
+        if (port := ports.get(normalize_port(n.local_port))) is not None and not port.neighbor:
+            port.neighbor = " ".join(x for x in (n.remote_system_name, n.remote_port) if x)
+    for c in await connections.build(db, kind="network"):
+        if c.target_device_id != device_id:
+            continue
+        if (port := ports.get(normalize_port(c.target_port))) is None:
+            continue
+        port.hosts.append(f"{c.source} {c.source_port}")
+        port.host_vlans = sorted(set(port.host_vlans) | set(c.vlans), key=_natural)
+        port.issues += [i for i in c.issues if i not in port.issues]
+    return sorted(ports.values(), key=lambda p: _natural(p.name))
+
+
+@router.get("/{device_id}/mac-table", response_model=list[MacEntryOut])
+async def list_mac_table(db: DbSession, _: CurrentUser, device_id: int) -> list[MacEntry]:
+    await _get_or_404(db, device_id)
+    rows = list(await db.scalars(select(MacEntry).where(MacEntry.device_id == device_id)))
+    return sorted(rows, key=lambda e: (_natural(e.port), e.vlan or 0, e.mac))
 
 
 # Worst first, then by kind and name.

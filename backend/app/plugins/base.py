@@ -101,6 +101,28 @@ class HealthSensorInfo:
 
 
 @dataclass
+class SwitchPortInfo:
+    """Layer-2 configuration of a switch port (``show interface(s) switchport``)."""
+
+    name: str
+    mode: str | None = None  # access | trunk | routed | other
+    access_vlan: int | None = None
+    native_vlan: int | None = None
+    allowed_vlans: str | None = None  # normalised: "10,20,100-110"; "1-4094" for ALL
+    voice_vlan: int | None = None
+
+
+@dataclass
+class MacEntryInfo:
+    """One learned MAC address in a switch's forwarding table."""
+
+    mac: str
+    port: str
+    vlan: int | None = None
+    static: bool = False
+
+
+@dataclass
 class DiscoveryResult:
     sys_name: str | None = None
     sys_description: str | None = None
@@ -125,6 +147,9 @@ class DiscoveryResult:
     compute: ComputeInventory | None = None
     # Hyperconverged federations (HPE SimpliVity): clusters, nodes, datastores.
     hci: HciInventory | None = None
+    # Ethernet switches: switchport configuration and MAC address table (None = not read).
+    switchports: list[SwitchPortInfo] | None = None
+    mac_table: list[MacEntryInfo] | None = None
 
 
 class SnmpDiscoveryPlugin:

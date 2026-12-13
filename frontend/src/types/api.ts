@@ -643,9 +643,9 @@ export interface StorageJobCreate {
 }
 
 export type AlertSeverity = "info" | "warning" | "critical";
-export type AlertCategory = "compliance" | "health" | "reachability" | "capacity" | "job" | "san" | "hci";
+export type AlertCategory = "compliance" | "health" | "reachability" | "capacity" | "job" | "san" | "hci" | "vlan";
 export type AlertStatus = "open" | "acknowledged" | "resolved";
-export const ALERT_CATEGORIES: AlertCategory[] = ["reachability", "health", "compliance", "capacity", "san", "hci", "job"];
+export const ALERT_CATEGORIES: AlertCategory[] = ["reachability", "health", "compliance", "capacity", "san", "hci", "vlan", "job"];
 
 export interface Alert {
   id: number;
@@ -1038,6 +1038,40 @@ export interface ComputeConnection {
   status: ConnectionStatus;
   vlans?: string[];
   roles?: string[];
+  switch_port?: SwitchPortConfig | null;
+  issues?: string[];
+}
+
+/** The layer-2 configuration of the switch port a host NIC is plugged into. */
+export interface SwitchPortConfig {
+  name: string;
+  mode: SwitchPortMode | null;
+  access_vlan: number | null;
+  native_vlan: number | null;
+  allowed_vlans: string | null;
+}
+
+export type SwitchPortMode = "access" | "trunk" | "routed" | "other";
+
+export interface SwitchPortRow {
+  name: string;
+  mode: SwitchPortMode | null;
+  access_vlan: number | null;
+  native_vlan: number | null;
+  allowed_vlans: string | null;
+  voice_vlan: number | null;
+  mac_count: number;
+  neighbor: string | null;
+  hosts: string[];
+  host_vlans: string[];
+  issues: string[];
+}
+
+export interface MacEntryRow {
+  mac: string;
+  port: string;
+  vlan: number | null;
+  static: boolean;
 }
 
 export interface ComputeManager {
@@ -1205,6 +1239,8 @@ export interface DcLink {
   status: "ok" | "down" | "one-end";
   vlans?: string[];
   roles?: string[];
+  switch_vlans?: string | null;
+  issues?: string[];
 }
 
 export interface DcEdge {
@@ -1245,6 +1281,8 @@ export interface DcPort {
   portgroups: string[];
   switch: string | null;
   switch_port: string | null;
+  switch_vlans?: string | null;
+  issues?: string[];
   targets?: string[];
   status: "ok" | "down";
 }

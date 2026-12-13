@@ -264,12 +264,38 @@ async def _hci_conditions(db: AsyncSession) -> list[Condition]:
     return out
 
 
+async def _vlan_conditions(db: AsyncSession) -> list[Condition]:
+    """Host NICs whose VLANs the switch port does not carry (access port, trunk without the
+    VLAN, the VLAN as native), one alert per switch port."""
+    from app.compute import connections
+
+    out: dict[str, Condition] = {}
+    for c in await connections.build(db, kind="network"):
+        if not c.issues or c.target_device_id is None:
+            continue
+        port = (c.switch_port or {}).get("name") or c.target_port
+        key = f"vlan:{c.target_device_id}:{port}"
+        out.setdefault(
+            key,
+            Condition(
+                key,
+                AlertCategory.VLAN,
+                AlertSeverity.WARNING,
+                f"VLAN mismatch: {c.source} {c.source_port} on {c.target_name} {port}",
+                "; ".join(c.issues),
+                device=await db.get(Device, c.target_device_id),
+            ),
+        )
+    return list(out.values())
+
+
 async def current_conditions(db: AsyncSession) -> list[Condition]:
     return [
         *(await _device_conditions(db)),
         *(await _job_conditions(db)),
         *(await _san_conditions(db)),
         *(await _hci_conditions(db)),
+        *(await _vlan_conditions(db)),
     ]
 
 

@@ -1,7 +1,7 @@
 import enum
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, ForeignKey, String, Text, func
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String, Text, false, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -55,3 +55,31 @@ class DeviceNeighbor(Base):
     discovered_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class SwitchPort(Base):
+    """Layer-2 configuration of an Ethernet switch port, read at the last discovery."""
+
+    __tablename__ = "switch_ports"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[int] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(128))
+    mode: Mapped[str | None] = mapped_column(String(16))  # access | trunk | routed | other
+    access_vlan: Mapped[int | None] = mapped_column(Integer)
+    native_vlan: Mapped[int | None] = mapped_column(Integer)
+    allowed_vlans: Mapped[str | None] = mapped_column(Text)  # "10,20,100-110"
+    voice_vlan: Mapped[int | None] = mapped_column(Integer)
+
+
+class MacEntry(Base):
+    """A MAC address the switch learned on one of its ports (its forwarding table)."""
+
+    __tablename__ = "mac_entries"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[int] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), index=True)
+    mac: Mapped[str] = mapped_column(String(17), index=True)
+    port: Mapped[str] = mapped_column(String(128))
+    vlan: Mapped[int | None] = mapped_column(Integer)
+    static: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())

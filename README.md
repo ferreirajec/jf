@@ -188,9 +188,9 @@ saída com os templates TextFSM da comunidade (ntc-templates).
 
 | Plataforma | Netmiko | Lê |
 |---|---|---|
-| Cisco IOS / IOS-XE | `cisco_ios`, `cisco_xe` | versão, modelo, série, uptime, inventário, LLDP |
+| Cisco IOS / IOS-XE | `cisco_ios`, `cisco_xe` | versão, modelo, série, uptime, inventário, LLDP, CDP, portas (VLANs) e tabela de MACs |
 | Cisco NX-OS | `cisco_nxos` | idem |
-| Arista EOS | `arista_eos` | idem (+ `show hostname`) |
+| Arista EOS | `arista_eos` | idem, sem CDP (+ `show hostname`) |
 | Brocade Fabric OS | `brocade_fos` | ver [SAN Fibre Channel](#san-fibre-channel) |
 | Cisco MDS (NX-OS e SAN-OS) | `cisco_nxos` ou `cisco_mds` | idem; `cisco_mds` para SAN-OS antigo |
 
@@ -218,6 +218,52 @@ configuração.
 
 > **Segurança:** por agora a chave do servidor SSH é aceite sem verificação (como o
 > `StrictHostKeyChecking=no`). A verificação das host keys fica para a fase 9, com o Vault.
+
+### Portas dos switches: VLANs e tabela de MACs
+
+Nos switches Ethernet (IOS/IOS-XE, NX-OS e EOS) a descoberta SSH lê também:
+
+| Comando | Para quê |
+|---|---|
+| `show interfaces switchport` (`show interface switchport` no NX-OS) | modo de cada porta (access, trunk, routed), VLAN de acesso, VLAN nativa, VLANs permitidas e voice VLAN |
+| `show mac address-table` | que MACs o switch aprendeu e em que porta e VLAN |
+
+- Se o switch não tiver um destes comandos, a descoberta continua e fica guardado o que já havia.
+- Num MDS estes comandos não são enviados.
+
+A página do switch mostra a secção **Switch ports**. Para cada porta aparece:
+- o modo e as VLANs;
+- o que lá está ligado (vizinho LLDP/CDP ou NIC de um host);
+- as VLANs que esse host usa;
+- o número de MACs;
+- o resultado da verificação.
+
+Por baixo está a tabela de MACs, com pesquisa.
+
+**Verificação de VLANs host ↔ switch.** Para cada NIC de um host (vCenter, Hyper-V, VME)
+ligada a uma porta conhecida, as VLANs que o host marca (port groups e VMkernel) são
+comparadas com a configuração da porta. A verificação assinala:
+- **porta trunk sem uma das VLANs** do host. Exemplo: o host usa a VLAN 110 e a porta tem
+  `switchport trunk allowed vlan 10,20,100`;
+- **VLAN do host igual à VLAN nativa do trunk.** O switch envia essa VLAN sem tag, mas o host
+  espera-a com tag;
+- **host a marcar VLANs numa porta access** (ou numa porta routed).
+
+Port groups em trunk (`0-4094`) e NICs sem VLAN não são verificados.
+
+As diferenças aparecem em quatro sítios:
+- nas ligações em **Compute**;
+- na porta do host e no cabo do **Data center diagram**, com o cabo a magenta;
+- na secção **Switch ports**;
+- num alerta da categoria **VLANs**, um por porta do switch.
+
+**Tabela de MACs como alternativa ao CDP/LLDP.** Quando nem o host nem o switch veem a ligação
+por CDP/LLDP, procura-se o MAC da NIC nas tabelas de MACs dos switches. O mesmo MAC é aprendido
+em todos os switches pelo caminho, por isso a escolha é feita assim:
+1. ficam de fora as portas que ligam a outro switch conhecido (vizinho LLDP/CDP);
+2. das que sobram, fica a porta com menos MACs, que é a porta de acesso onde o host está.
+
+A ligação aparece com o método "MAC table (switch)".
 
 Sem equipamentos, há um simulador SSH com as três CLIs (saída gravada em
 `backend/tests/sshdata/`):
@@ -458,6 +504,7 @@ O worker avalia os alertas a cada minuto (`ALERT_EVALUATION_SECONDS`). Para isso
 | Firmware compliance | a versão não está aprovada na baseline que se aplica | warning | a versão passa a estar aprovada |
 | Storage capacity | agregado acima de `STORAGE_MAX_POOL_USAGE_PERCENT` | warning; critical a partir de `ALERT_POOL_CRITICAL_PERCENT` (97) | a ocupação desce abaixo do limite |
 | SAN fabrics | host ou array FC com login num só fabric (com dois ou mais fabrics conhecidos) | warning | passa a ter login nos dois fabrics |
+| VLANs (host vs switch) | a porta do switch onde está uma NIC de um host não transporta as VLANs que o host usa (trunk sem a VLAN, VLAN igual à nativa, porta access); um alerta por porta | warning | a porta passa a transportar as VLANs (ou o host deixa de as usar) |
 | HCI (SimpliVity) | uma verificação da federação SimpliVity em erro ou aviso (versões, Arbiter, OVC, federação, storage, hardware); um alerta por verificação e alvo | critical (erro) / warning (aviso) | a descoberta seguinte já não mostra o problema |
 | Jobs | job à espera de aprovação | info | o job é aprovado ou rejeitado |
 | Jobs | job falhado nas últimas `ALERT_FAILED_JOB_HOURS` (24) | warning | resolvido à mão (**Resolve**) |
@@ -1069,6 +1116,7 @@ scripts/    smoke-test.sh
 | POST | `/api/v1/devices/{id}/discover`, `/devices/discover-all` | admin, operator, engineers, automation |
 | DELETE | `/api/v1/devices/{id}/ssh-host-key` (esquecer a host key guardada) | admin, operator, network-engineer, storage-engineer |
 | GET | `/api/v1/devices/{id}/neighbors`, `/devices/{id}/discovery-runs` | autenticado |
+| GET | `/api/v1/devices/{id}/switchports` (portas, VLANs, hosts ligados, diferenças), `/devices/{id}/mac-table` | autenticado |
 | GET | `/api/v1/credentials` | autenticado (sem segredos) |
 | POST | `/api/v1/credentials/{id}/vault-check` (ler o segredo do Vault agora) | admin, operator, network-engineer, storage-engineer |
 | GET | `/api/v1/vault/status` | autenticado |

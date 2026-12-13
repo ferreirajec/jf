@@ -209,6 +209,11 @@ export function linkLabel(l: DcLink, withVlans = false): string {
   return vlans ? `${ports} · ${vlans}` : ports;
 }
 
+/** What disagrees between the hosts' VLANs and the switch ports, across an edge's links. */
+export function edgeIssues(e: DcEdge): string[] {
+  return e.links.flatMap((l) => l.issues ?? []);
+}
+
 /** The worst state of an edge's links decides how it is drawn. */
 export function edgeStatus(e: DcEdge): DcLink["status"] {
   if (e.links.some((l) => l.status === "down")) return "down";
@@ -244,6 +249,7 @@ export interface LinkRow {
   status: DcLink["status"];
   vlans: string[];
   roles: string[];
+  issues: string[];
 }
 
 export function linksOf(dc: Datacenter, id: string): LinkRow[] {
@@ -265,6 +271,7 @@ export function linksOf(dc: Datacenter, id: string): LinkRow[] {
           status: l.status,
           vlans: l.vlans ?? [],
           roles: l.roles ?? [],
+          issues: l.issues ?? [],
         };
       }),
     );

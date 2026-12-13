@@ -29,6 +29,7 @@ class AlertCategory(enum.StrEnum):
     JOB = "job"  # job failed, or waiting for an approval
     SAN = "san"  # FC host or storage array logged in to a single fabric
     HCI = "hci"  # SimpliVity: version, Arbiter, virtual controller, federation or storage
+    VLAN = "vlan"  # a host NIC's VLANs not carried by the switch port it is plugged into
 
 
 class AlertStatus(enum.StrEnum):
