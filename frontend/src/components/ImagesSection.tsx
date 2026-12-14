@@ -36,6 +36,7 @@ const PLATFORM_LABELS: Record<UpgradePlatform, string> = {
   cisco_nxos: "Cisco NX-OS",
   arista_eos: "Arista EOS",
   netapp_ontap: "NetApp ONTAP (REST API)",
+  hpe_nimble: "HPE Alletra 5000/6000, Nimble (REST API)",
 };
 
 function toInput(f: FormState): FirmwareImageInput {
@@ -84,6 +85,7 @@ export function ImagesSection({ canManage, canPlan }: { canManage: boolean; canP
   });
   const remove = useMutation({ mutationFn: api.deleteImage, onSuccess: done });
   const ontap = form.platform === "netapp_ontap";
+  const nimble = form.platform === "hpe_nimble";
   const set = (key: keyof FormState) => (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value });
 
   function onSubmit(e: FormEvent) {
@@ -127,7 +129,7 @@ export function ImagesSection({ canManage, canPlan }: { canManage: boolean; canP
                 ))}
               </select>
             </Field>
-            <Field label="Version" hint={ontap ? "As ONTAP reports it, e.g. 9.15.1 or 9.14.1P6" : "e.g. 17.12.4, 10.3(5), 4.32.2F"}>
+            <Field label="Version" hint={ontap ? "As ONTAP reports it, e.g. 9.15.1 or 9.14.1P6" : nimble ? "As NimbleOS reports it, e.g. 6.1.2.300" : "e.g. 17.12.4, 10.3(5), 4.32.2F"}>
               <input className={inputClass} value={form.version} onChange={set("version")} required />
             </Field>
             <Field label="Model pattern" hint="Optional, e.g. C9300-*">
@@ -135,7 +137,7 @@ export function ImagesSection({ canManage, canPlan }: { canManage: boolean; canP
             </Field>
           </div>
           <div className="grid grid-cols-4 gap-3">
-            <Field label="File name" hint={ontap ? "The package, e.g. 9151_q_image.tgz" : "Name on the device flash"}>
+            <Field label="File name" hint={ontap ? "The package, e.g. 9151_q_image.tgz" : nimble ? "A label only, e.g. NOS-6.1.2.300" : "Name on the device flash"}>
               <input className={inputClass} value={form.filename} onChange={set("filename")} required />
             </Field>
             <div className="col-span-2">
@@ -144,6 +146,8 @@ export function ImagesSection({ canManage, canPlan }: { canManage: boolean; canP
                 hint={
                   ontap
                     ? "http or https URL the cluster downloads the package from. Empty if already on the cluster."
+                    : nimble
+                    ? "Not used: the array downloads the package from HPE InfoSight"
                     : "http, https, ftp, sftp, tftp or scp. Empty if already on the devices."
                 }
               >
@@ -151,10 +155,13 @@ export function ImagesSection({ canManage, canPlan }: { canManage: boolean; canP
                   className={inputClass}
                   value={form.source_url}
                   onChange={set("source_url")}
+                  disabled={nimble}
                   placeholder={
                     ontap
                       ? "http://files.example.net/ontap/9151_q_image.tgz"
-                      : "http://files.example.net/ios/cat9k_iosxe.17.12.04.SPA.bin"
+                      : nimble
+                        ? ""
+                        : "http://files.example.net/ios/cat9k_iosxe.17.12.04.SPA.bin"
                   }
                 />
               </Field>
@@ -166,14 +173,21 @@ export function ImagesSection({ canManage, canPlan }: { canManage: boolean; canP
           <div className="grid grid-cols-2 gap-3">
             <Field
               label="MD5"
-              hint={ontap ? "Not used: ONTAP verifies the package signature" : "Optional but recommended: the copy is verified against it"}
+              hint={ontap ? "Not used: ONTAP verifies the package signature" : nimble ? "Not used: NimbleOS verifies the package" : "Optional but recommended: the copy is verified against it"}
             >
-              <input className={`${inputClass} font-mono`} value={form.md5} onChange={set("md5")} disabled={ontap} />
+              <input className={`${inputClass} font-mono`} value={form.md5} onChange={set("md5")} disabled={ontap || nimble} />
             </Field>
             <Field label="Notes">
               <input className={inputClass} value={form.notes} onChange={set("notes")} />
             </Field>
           </div>
+          {nimble && (
+            <p className="text-xs text-slate-500">
+              The array downloads the version from HPE InfoSight (it must be offered to the group). HPE Alletra MP /
+              9000, Primera and 3PAR have no update call in their API: they are updated through the Service Processor /
+              SSMC or DSCC; check them before and after with Upgrade readiness on the Storage page.
+            </p>
+          )}
           <div className="flex items-center justify-end gap-3">
             {save.error && <p role="alert" className="text-sm text-red-600">{save.error.message}</p>}
             {editing !== "new" && (

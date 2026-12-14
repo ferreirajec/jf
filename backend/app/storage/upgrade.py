@@ -288,7 +288,16 @@ async def update_cluster(
 # --- the job runner ----------------------------------------------------------------------
 
 
+def _updater(platform: str | None):
+    if platform == "hpe_nimble":
+        from app.storage.hpe_upgrade import update_nimble
+
+        return update_nimble
+    return update_cluster
+
+
 async def run_ontap_upgrade_target(factory, job_id: int, target_id: int) -> str:
+    """The update job of an array updated through its API: ONTAP or NimbleOS."""
     from app.jobs.service import LOG_LIMIT, _image, _options, utcnow
 
     settings = get_settings()
@@ -335,11 +344,16 @@ async def run_ontap_upgrade_target(factory, job_id: int, target_id: int) -> str:
             poll_interval=settings.upgrade_poll_interval_seconds,
             update_timeout=settings.ontap_update_timeout_seconds,
         )
-        logger.info("ONTAP update started", device=target.hostname, dry_run=job.dry_run)
+        logger.info(
+            "array update started",
+            device=target.hostname,
+            platform=device.api_platform,
+            dry_run=job.dry_run,
+        )
         updated = False
         try:
             async with driver_for_device(device, credential, timeout=60) as driver:
-                outcome = await update_cluster(
+                outcome = await _updater(device.api_platform)(
                     driver,
                     _image(job),
                     _options(job),
@@ -356,7 +370,7 @@ async def run_ontap_upgrade_target(factory, job_id: int, target_id: int) -> str:
             target.message = str(exc)
             updated = target.step == "upgrade"
         except Exception as exc:  # noqa: BLE001 - recorded on the target
-            logger.exception("ONTAP update crashed", device=target.hostname)
+            logger.exception("array update crashed", device=target.hostname)
             target.status = TargetStatus.FAILED
             target.message = f"internal error: {type(exc).__name__}: {exc}"
             updated = target.step in ("upgrade", "post-checks")
@@ -370,7 +384,7 @@ async def run_ontap_upgrade_target(factory, job_id: int, target_id: int) -> str:
         target.finished_at = utcnow()
         await db.commit()
         logger.info(
-            "ONTAP update finished",
+            "array update finished",
             device=target.hostname,
             status=target.status,
             message=target.message,

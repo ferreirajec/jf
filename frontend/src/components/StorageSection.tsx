@@ -63,7 +63,7 @@ export function StorageSection({ deviceId }: { deviceId: number }) {
         </>
       )}
       {canProvision(s.api_platform) && s.has_api_credential && canRequestJobs(me.data?.role) && (
-        <ReadinessPanel deviceId={deviceId} />
+        <ReadinessPanel deviceId={deviceId} platform={s.api_platform} />
       )}
     </section>
   );

@@ -75,3 +75,20 @@ export const ONTAP_STEP_LABELS: Record<string, string> = {
   upgrade: "updating the nodes",
   "post-checks": "post-checks",
 };
+
+export const NIMBLE_STEP_LABELS: Record<string, string> = {
+  "pre-checks": "pre-checks",
+  copy: "downloading the package from HPE",
+  verify: "running NimbleOS's update checks",
+  upgrade: "updating the controllers",
+  "post-checks": "post-checks",
+};
+
+/** Arrays updated through their API rather than over SSH. */
+export const API_UPGRADE_PLATFORMS: readonly string[] = ["netapp_ontap", "hpe_nimble"];
+
+export function upgradeStepLabels(platform: string | null | undefined): Record<string, string> {
+  if (platform === "netapp_ontap") return ONTAP_STEP_LABELS;
+  if (platform === "hpe_nimble") return NIMBLE_STEP_LABELS;
+  return STEP_LABELS;
+}

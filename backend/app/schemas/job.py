@@ -3,7 +3,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.jobs.upgrade import upgrade_platforms
+from app.jobs.upgrade import NO_API_UPGRADE, upgrade_platforms
 
 FILENAME = re.compile(r"^[\w.+\-]+$")
 URL = re.compile(r"^(https?|s?ftp|tftp|scp)://\S+$", re.IGNORECASE)
@@ -24,6 +24,8 @@ class ImageFields(BaseModel):
     @field_validator("platform")
     @classmethod
     def _platform(cls, value: str | None) -> str | None:
+        if value in NO_API_UPGRADE:
+            raise ValueError(NO_API_UPGRADE[value])
         if value is not None and value not in upgrade_platforms():
             raise ValueError(f"must be one of {', '.join(upgrade_platforms())}")
         return value

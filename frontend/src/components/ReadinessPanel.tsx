@@ -11,7 +11,16 @@ const STATUS_STYLE: Record<ReadinessStatus, string> = {
 };
 
 /** Read-only checks of an ONTAP cluster before an update: HA, paths, LIFs, aggregates... */
-export function ReadinessPanel({ deviceId }: { deviceId: number }) {
+const WHAT_IS_READ: Record<string, string> = {
+  netapp_ontap:
+    "Reads HA and takeover/giveback, aggregates, LIFs and failover, SAN paths through both nodes, disks, SMB, SnapMirror, recent alerts and AutoSupport.",
+  hpe_nimble:
+    "Reads the group and its arrays, controllers (active and standby) and their hardware, shelves, pools, volumes, data and FC ports on both controllers, FC host logins through both, SAN fabrics and open alarms.",
+  hpe_alletra:
+    "Reads the nodes, host ports and their persistent-port partners, CPGs, volumes, host paths through both nodes of a pair and SAN fabrics. The OS itself is updated through the Service Processor / SSMC or DSCC.",
+};
+
+export function ReadinessPanel({ deviceId, platform }: { deviceId: number; platform?: string | null }) {
   const check = useMutation({ mutationFn: () => api.storageReadiness(deviceId) });
   const r = check.data;
   return (
@@ -20,8 +29,7 @@ export function ReadinessPanel({ deviceId }: { deviceId: number }) {
         <div>
           <h3 className="text-sm font-medium">Upgrade readiness</h3>
           <p className="text-xs text-slate-500">
-            Reads HA and takeover/giveback, aggregates, LIFs and failover, SAN paths through both nodes, disks, SMB,
-            SnapMirror, recent alerts and AutoSupport. Changes nothing on the array.
+            {WHAT_IS_READ[platform ?? "netapp_ontap"] ?? WHAT_IS_READ.netapp_ontap} Changes nothing on the array.
           </p>
         </div>
         <button
