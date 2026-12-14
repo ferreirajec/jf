@@ -38,6 +38,7 @@ from app.schemas.storage import (
     VolumeOut,
 )
 from app.storage.base import GIB, StorageError
+from app.storage.drivers import SHARED_FREE_SPACE
 from app.storage.jobs import StorageRequest, create_storage_job
 from app.storage.readiness import check_readiness
 from app.storage.service import driver_for_device
@@ -109,13 +110,24 @@ async def _system_outs(db: DbSession, devices: list[Device]) -> list[StorageSyst
                 svm_count=svms.get(d.id, 0),
                 volume_count=volumes.get(d.id, 0),
                 lun_count=luns.get(d.id, 0),
-                size_bytes=sum(p.size_bytes or 0 for p in mine),
-                used_bytes=sum(p.used_bytes or 0 for p in mine),
-                available_bytes=sum(p.available_bytes or 0 for p in mine),
+                **_capacity(d, mine),
                 provisioned_bytes=int(provisioned.get(d.id, 0) or 0),
             )
         )
     return outs
+
+
+def _capacity(device: Device, pools: list[StoragePool]) -> dict[str, int]:
+    used = sum(p.used_bytes or 0 for p in pools)
+    if device.api_platform in SHARED_FREE_SPACE:
+        # Each pool (CPG) reports the system's free space: count it once.
+        free = max((p.available_bytes or 0 for p in pools), default=0)
+        return {"size_bytes": used + free, "used_bytes": used, "available_bytes": free}
+    return {
+        "size_bytes": sum(p.size_bytes or 0 for p in pools),
+        "used_bytes": used,
+        "available_bytes": sum(p.available_bytes or 0 for p in pools),
+    }
 
 
 async def _busy_volumes(db: DbSession, device_ids: list[int]) -> dict[tuple[int, str, str], int]:

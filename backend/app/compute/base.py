@@ -222,6 +222,17 @@ def netapp_naa(serial: str | None) -> str | None:
     return "naa." + NETAPP_NAA_PREFIX + serial.encode().hex()
 
 
+def scsi_key(naa: str | None) -> str | None:
+    """The identifier without its "naa." / "eui." prefix: an array reports "eui.<id>" while
+    a Windows host gives the bare hex, which norm_naa turns into "naa.<id>"."""
+    if not naa:
+        return None
+    for prefix in ("naa.", "eui."):
+        if naa.startswith(prefix):
+            return naa[len(prefix) :]
+    return naa
+
+
 def norm_naa(value: str | None) -> str | None:
     """ "naa.600A0980…", "eui.…", "600a0980…" -> "naa.600a0980…" (lower case)."""
     if not value:

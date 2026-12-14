@@ -564,6 +564,7 @@ export interface StorageLun {
   size_bytes: number | null;
   os_type: string | null;
   igroups: string[];
+  naa?: string | null; // the SCSI id hosts see, when not derived from the serial (HPE)
 }
 
 export interface StorageSystem {

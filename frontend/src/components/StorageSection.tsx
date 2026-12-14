@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api } from "../services/api";
 import { canRequestJobs } from "../utils/roles";
-import { formatCapacity } from "../utils/storage";
+import { canProvision, formatCapacity, storageTerms } from "../utils/storage";
 import { ReadinessPanel } from "./ReadinessPanel";
 import { UsageBar } from "./UsageBar";
 
@@ -23,7 +23,7 @@ export function StorageSection({ deviceId }: { deviceId: number }) {
       <div className="mb-3 flex items-baseline justify-between">
         <h2 className="font-medium">Storage</h2>
         <Link to={`/storage?system=${deviceId}`} className="text-sm text-sky-700 hover:underline">
-          Volumes and provisioning →
+          {canProvision(s.api_platform) ? "Volumes and provisioning →" : "Volumes and LUNs →"}
         </Link>
       </div>
       {s.pool_count === 0 ? (
@@ -35,7 +35,7 @@ export function StorageSection({ deviceId }: { deviceId: number }) {
               ["Capacity", formatCapacity(s.size_bytes)],
               ["Free", formatCapacity(s.available_bytes)],
               ["Provisioned", formatCapacity(s.provisioned_bytes)],
-              ["SVMs", s.svm_count],
+              [storageTerms(s.api_platform).pools, s.pool_count],
               ["Volumes / LUNs", `${s.volume_count} / ${s.lun_count}`],
             ].map(([label, value]) => (
               <div key={label}>
@@ -62,7 +62,7 @@ export function StorageSection({ deviceId }: { deviceId: number }) {
           </table>
         </>
       )}
-      {(s.api_platform ?? "netapp_ontap") === "netapp_ontap" && s.has_api_credential && canRequestJobs(me.data?.role) && (
+      {canProvision(s.api_platform) && s.has_api_credential && canRequestJobs(me.data?.role) && (
         <ReadinessPanel deviceId={deviceId} />
       )}
     </section>

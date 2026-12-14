@@ -886,6 +886,57 @@ cd backend && python -m tests.ontapsim --port 8443
 Crie o equipamento com IP `127.0.0.1` (ou o IP da máquina, se a aplicação correr em Docker), porta
 API `8443` e **Verify TLS certificate** desligado.
 
+## Storage HPE (Alletra, Nimble, Primera, 3PAR)
+
+O inventário dos arrays HPE é lido pela API de cada família. Por agora é **só leitura**: o
+provisionamento de volumes e os upgrades continuam só para ONTAP.
+
+| API platform | Modelos | API | Porta |
+|---|---|---|---|
+| `hpe_nimble` | HPE Alletra 5000 e 6000; HPE Nimble Storage AF, HF, CS e SF | REST do NimbleOS (5.0 ou mais recente) | 5392 |
+| `hpe_alletra` | HPE Alletra Storage MP B10000; HPE Alletra 9000; HPE Primera; HPE 3PAR StoreServ 7000, 8000, 9000, 10000 e 20000 | WSAPI | 443 (3PAR: 8080) |
+
+**Ligar o array.**
+- Crie uma credencial **API** com um utilizador local só de leitura do array: `guest` no
+  NimbleOS, `browse` na WSAPI.
+- No 3PAR, a WSAPI tem de ter sido ligada uma vez (`startwsapi`). Use a porta 8080 ou a que
+  `showwsapi` indicar.
+- Crie o equipamento (tipo `storage`) com o IP de gestão e escolha a **API platform**. A porta por
+  omissão muda com a plataforma.
+- A sessão é aberta no início de cada descoberta e fechada no fim.
+
+**O que é lido.**
+
+| | Nimble / Alletra 5000/6000 | Alletra MP / 9000 / Primera / 3PAR |
+|---|---|---|
+| Equipamento | grupo, array líder (modelo, número de série), versão do NimbleOS | sistema, modelo, número de série, versão do OS |
+| Hardware | arrays, controladoras A/B, prateleiras de expansão | chassis e nós |
+| Saúde | fontes, ventoinhas e temperatura das controladoras e das prateleiras | nós online / offline |
+| Pools | pools (capacidade, uso, livre) | CPGs (uso; livre = capacidade livre do sistema, partilhada) |
+| Volumes / LUNs | volumes, com initiator groups (ACR) | volumes de utilizador (sem snapshots nem os volumes internos), com os hosts das VLUNs |
+| Portas de destino | IP de descoberta iSCSI, IPs de dados das controladoras, portas FC (WWPN) | portas host FC/FCoE (WWPN) e iSCSI (IP), por `nó:slot:porta` |
+
+Na página Storage, os nomes seguem o array: *Pools* e *Group* no Nimble; *CPGs* e *System* nos
+outros. Na tabela de LUNs aparece o identificador SCSI que os hosts veem.
+
+**Ligações.**
+- Os datastores dos hipervisores são ligados aos volumes pelo identificador SCSI:
+  - `eui.<número de série>` no Nimble;
+  - `naa.<WWN>` na WSAPI.
+  - O Hyper-V dá o mesmo identificador sem prefixo, e também é reconhecido.
+- No diagrama do datacenter, as portas FC do array são reconhecidas pelo WWPN nos logins de
+  destino dos switches SAN (por exemplo `ctrl A fc1` ou `node 0 0:2:1`).
+
+Para experimentar sem array:
+
+```bash
+cd backend && python -m tests.hpesim nimble --port 5392
+# grupo nimble-grp01 (Alletra 6030), pool default, 4 volumes, iSCSI e FC
+cd backend && python -m tests.hpesim wsapi --port 8443
+# alletra-mp01 (Alletra Storage MP B10240), CPGs SSD_r6 e SSD_r1, 3 volumes
+# utilizador dcm-monitor, password hpe-array-pass-7781, certificado autoassinado
+```
+
 ## Inventário de computação (VMware vCenter, Microsoft Hyper-V, HPE Morpheus VM Essentials, HPE SimpliVity)
 
 A página **Compute** mostra o que os gestores de virtualização reportam e como os hosts estão

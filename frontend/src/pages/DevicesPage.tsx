@@ -265,7 +265,7 @@ export function DevicesPage() {
                 setForm({ ...form, api_platform, api_port });
               }}
             >
-              <option value="">default (netapp_ontap)</option>
+              <option value="">default (NetApp ONTAP)</option>
               {apiPlatforms.data?.map((p) => (
                 <option key={p} value={p}>
                   {PLATFORM_LABEL[p] ?? p}

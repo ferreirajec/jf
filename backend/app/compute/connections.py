@@ -11,10 +11,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.compute.base import netapp_naa, norm_mac, norm_naa
+from app.compute.base import netapp_naa, norm_mac, norm_naa, scsi_key
 from app.models import (
     ComputeDatastore,
     ComputeHost,
@@ -338,8 +338,12 @@ async def _storage(db: AsyncSession, stores: list[ComputeDatastore], devices: _D
     for v in await db.scalars(select(StorageVolume).where(StorageVolume.nas_path.is_not(None))):
         volumes.setdefault(v.nas_path.rstrip("/") or "/", []).append(v)
     luns: dict[str, StorageLun] = {}
-    for lun in await db.scalars(select(StorageLun).where(StorageLun.serial_number.is_not(None))):
-        naa = netapp_naa(lun.serial_number)
+    for lun in await db.scalars(
+        select(StorageLun).where(
+            or_(StorageLun.serial_number.is_not(None), StorageLun.naa.is_not(None))
+        )
+    ):
+        naa = scsi_key(norm_naa(lun.naa) or netapp_naa(lun.serial_number))
         if naa:
             luns[naa] = lun
 
@@ -348,7 +352,7 @@ async def _storage(db: AsyncSession, stores: list[ComputeDatastore], devices: _D
         if ds.remote_path:
             out.append(_nfs(ds, volumes, devices))
         for device_id in ds.devices or ():
-            lun = luns.get(norm_naa(device_id) or "")
+            lun = luns.get(scsi_key(norm_naa(device_id)) or "")
             conn = Connection(
                 kind="storage",
                 manager_id=ds.device_id,

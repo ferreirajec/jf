@@ -71,3 +71,36 @@ export const STORAGE_STEP_LABELS: Record<string, string> = {
   "delete volume": "deleting the volume",
   "clean up": "cleaning up",
 };
+
+export const STORAGE_PLATFORMS = ["netapp_ontap", "hpe_nimble", "hpe_alletra"] as const;
+
+/** Volume / LUN provisioning through DCM jobs: ONTAP only for now. */
+export const PROVISIONING_PLATFORMS: readonly string[] = ["netapp_ontap"];
+
+export interface StorageTerms {
+  pools: string;
+  pool: string;
+  svms: string;
+  svm: string;
+  igroups: string;
+}
+
+const ONTAP: StorageTerms = { pools: "Aggregates", pool: "Aggregate", svms: "SVMs", svm: "SVM", igroups: "igroups" };
+
+export const STORAGE_TERMS: Record<string, StorageTerms> = {
+  netapp_ontap: ONTAP,
+  hpe_nimble: { pools: "Pools", pool: "Pool", svms: "Group", svm: "Group", igroups: "Initiator groups" },
+  hpe_alletra: { pools: "CPGs", pool: "CPG", svms: "System", svm: "System", igroups: "Hosts (VLUNs)" },
+};
+
+export function storagePlatform(platform: string | null | undefined): string {
+  return platform ?? "netapp_ontap";
+}
+
+export function storageTerms(platform: string | null | undefined): StorageTerms {
+  return STORAGE_TERMS[storagePlatform(platform)] ?? ONTAP;
+}
+
+export function canProvision(platform: string | null | undefined): boolean {
+  return PROVISIONING_PLATFORMS.includes(storagePlatform(platform));
+}

@@ -8,7 +8,8 @@ import { api } from "../services/api";
 import type { StorageSystem, StorageSystemDetail } from "../types/api";
 import { formatDate } from "../utils/format";
 import { canRequestJobs } from "../utils/roles";
-import { formatCapacity } from "../utils/storage";
+import { canProvision, formatCapacity, storagePlatform, storageTerms } from "../utils/storage";
+import { PLATFORM_LABEL } from "../utils/compute";
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -75,6 +76,9 @@ function SystemDetail({
   canRequest: boolean;
 }) {
   const [mode, setMode] = useState<StorageFormMode | null>(null);
+  const terms = storageTerms(system.api_platform);
+  const provision = canProvision(system.api_platform);
+  const ontap = storagePlatform(system.api_platform) === "netapp_ontap";
   const [filter, setFilter] = useState("");
   const [showRoot, setShowRoot] = useState(false);
   const volumes = system.volumes.filter(
@@ -93,11 +97,11 @@ function SystemDetail({
             </Link>
           </h2>
           <p className="text-sm text-slate-500">
-            {system.management_ip} · {system.api_platform ?? "netapp_ontap"} · inventory from{" "}
-            {formatDate(system.discovered_at)}
+            {system.management_ip} · {PLATFORM_LABEL[storagePlatform(system.api_platform)] ?? system.api_platform} ·
+            inventory from {formatDate(system.discovered_at)}
           </p>
         </div>
-        {canRequest && discovered && system.has_api_credential && (
+        {canRequest && provision && discovered && system.has_api_credential && (
           <button
             onClick={() => setMode({ kind: "create" })}
             className="rounded bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700"
@@ -130,7 +134,7 @@ function SystemDetail({
       {discovered && (
         <div className="grid grid-cols-3 gap-4">
           <section className="col-span-2 rounded-lg bg-white p-4 shadow">
-            <h3 className="mb-2 font-medium">Aggregates</h3>
+            <h3 className="mb-2 font-medium">{terms.pools}</h3>
             <table className="w-full text-sm">
               <thead className="text-left text-slate-500">
                 <tr>
@@ -156,20 +160,28 @@ function SystemDetail({
                 ))}
               </tbody>
             </table>
-            <p className="mt-2 text-xs text-slate-500">
-              The line marks the {limit}% limit: provisioning that would go past it is refused.
-            </p>
+            {provision && (
+              <p className="mt-2 text-xs text-slate-500">
+                The line marks the {limit}% limit: provisioning that would go past it is refused.
+              </p>
+            )}
           </section>
           <section className="rounded-lg bg-white p-4 shadow">
-            <h3 className="mb-2 font-medium">SVMs</h3>
+            <h3 className="mb-2 font-medium">{terms.svms}</h3>
             <ul className="space-y-1 text-sm">
               {system.svms.map((s) => (
-                <li key={s.name} className="flex justify-between gap-2">
+                <li key={s.name} className="flex flex-wrap justify-between gap-x-2">
                   <span className={s.state === "running" ? "" : "text-slate-400"}>
                     {s.name}
                     {s.state !== "running" && <span className="ml-1 text-xs">({s.state})</span>}
                   </span>
                   <span className="text-xs uppercase text-slate-500">{s.protocols.join(" ") || "—"}</span>
+                  {!ontap && (s.interfaces ?? []).length > 0 && (
+                    <span className="basis-full text-xs text-slate-500">
+                      {(s.interfaces ?? []).filter((i) => i.kind === "fc").length} FC ·{" "}
+                      {(s.interfaces ?? []).filter((i) => i.kind === "ip").length} iSCSI target port(s)
+                    </span>
+                  )}
                 </li>
               ))}
             </ul>
@@ -182,12 +194,14 @@ function SystemDetail({
           <div className="mb-2 flex items-center justify-between gap-3">
             <h3 className="font-medium">Volumes ({volumes.length})</h3>
             <div className="flex items-center gap-3 text-sm">
-              <label className="flex items-center gap-1 text-slate-600">
-                <input type="checkbox" checked={showRoot} onChange={(e) => setShowRoot(e.target.checked)} />
-                SVM root volumes
-              </label>
+              {ontap && (
+                <label className="flex items-center gap-1 text-slate-600">
+                  <input type="checkbox" checked={showRoot} onChange={(e) => setShowRoot(e.target.checked)} />
+                  SVM root volumes
+                </label>
+              )}
               <input
-                placeholder="Filter svm/volume"
+                placeholder={`Filter ${terms.svm.toLowerCase()}/volume`}
                 aria-label="Filter volumes"
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
@@ -198,7 +212,7 @@ function SystemDetail({
           <table className="w-full text-sm">
             <thead className="text-left text-slate-500">
               <tr>
-                {["Volume", "Aggregate", "Used", "Size", "Access", ""].map((h) => (
+                {["Volume", terms.pool, "Used", "Size", "Access", ""].map((h) => (
                   <th key={h} className="py-1 font-medium">
                     {h}
                   </th>
@@ -243,6 +257,7 @@ function SystemDetail({
                       </Link>
                     ) : (
                       canRequest &&
+                      provision &&
                       !v.is_svm_root && (
                         <span className="space-x-3">
                           <button
@@ -274,11 +289,13 @@ function SystemDetail({
           <table className="w-full text-sm">
             <thead className="text-left text-slate-500">
               <tr>
-                {["Path", "SVM", "Size", "OS", "igroups", "State"].map((h) => (
-                  <th key={h} className="py-1 font-medium">
-                    {h}
-                  </th>
-                ))}
+                {[ontap ? "Path" : "Volume", terms.svm, "Size", ontap ? "OS" : "SCSI id", terms.igroups, "State"].map(
+                  (h) => (
+                    <th key={h} className="py-1 font-medium">
+                      {h}
+                    </th>
+                  ),
+                )}
               </tr>
             </thead>
             <tbody>
@@ -287,7 +304,9 @@ function SystemDetail({
                   <td className="py-1.5 font-mono text-xs">{l.name}</td>
                   <td className="py-1.5">{l.svm}</td>
                   <td className="py-1.5">{formatCapacity(l.size_bytes)}</td>
-                  <td className="py-1.5">{l.os_type ?? "—"}</td>
+                  <td className={ontap ? "py-1.5" : "py-1.5 font-mono text-xs"}>
+                    {(ontap ? l.os_type : l.naa) ?? "—"}
+                  </td>
                   <td className="py-1.5">
                     {l.igroups.join(", ") || <span className="text-amber-700">not mapped</span>}
                   </td>

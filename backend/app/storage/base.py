@@ -58,7 +58,10 @@ class LunInfo:
     size_bytes: int | None = None
     os_type: str | None = None
     serial_number: str | None = None
-    igroups: list[str] = field(default_factory=list)
+    igroups: list[str] = field(default_factory=list)  # initiator groups, or hosts (WSAPI)
+    # The SCSI id a host sees ("naa.60002ac…", "eui.…"); None when it is derived from the
+    # serial number (ONTAP).
+    naa: str | None = None
 
 
 @dataclass

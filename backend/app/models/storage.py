@@ -62,3 +62,4 @@ class StorageLun(_DeviceOwned, Base):
     os_type: Mapped[str | None] = mapped_column(String(32))
     serial_number: Mapped[str | None] = mapped_column(String(64))
     igroups: Mapped[list[str]] = mapped_column(JSON, default=list)
+    naa: Mapped[str | None] = mapped_column(String(64), index=True)

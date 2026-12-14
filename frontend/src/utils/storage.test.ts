@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { StorageParams } from "../types/api";
-import { formatCapacity, splitList, storageJobSummary, usageColor, usagePercent, volumeNameError } from "./storage";
+import {
+  canProvision,
+  formatCapacity,
+  splitList,
+  storageJobSummary,
+  storageTerms,
+  usageColor,
+  usagePercent,
+  volumeNameError,
+} from "./storage";
 
 const GIB = 1024 ** 3;
 
@@ -57,5 +66,22 @@ describe("storage helpers", () => {
     expect(storageJobSummary({ ...base, operation: "resize-volume", size_bytes: 400 * GIB })).toBe(
       "Resize volume svm_san/db01 · 400 GiB",
     );
+  });
+});
+
+describe("storage platforms", () => {
+  it("names the objects as each array does", () => {
+    expect(storageTerms(null).pools).toBe("Aggregates");
+    expect(storageTerms("netapp_ontap").svm).toBe("SVM");
+    expect(storageTerms("hpe_nimble").pools).toBe("Pools");
+    expect(storageTerms("hpe_alletra").pool).toBe("CPG");
+    expect(storageTerms("something_else").pools).toBe("Aggregates");
+  });
+
+  it("provisions on ONTAP only", () => {
+    expect(canProvision(null)).toBe(true);
+    expect(canProvision("netapp_ontap")).toBe(true);
+    expect(canProvision("hpe_nimble")).toBe(false);
+    expect(canProvision("hpe_alletra")).toBe(false);
   });
 });
