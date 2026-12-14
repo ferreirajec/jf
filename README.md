@@ -791,11 +791,16 @@ ser atualizado. Correm de três formas:
   cuja última verificação tem mais de `STORAGE_READINESS_INTERVAL_HOURS` (24) horas, e corre-as um
   a um. Ficam de fora os arrays em manutenção e os que estão num job a correr. Com `0` não há
   verificações agendadas.
+- **Uma de cada vez por array.** Enquanto uma verificação de um array corre (manual ou agendada,
+  na API ou em qualquer worker), outra do mesmo array é recusada: o botão responde `409` ("the
+  checks are already running") e o agendamento salta o array. Se o processo que a corria morreu,
+  a marca (`storage_readiness_locks`) é ignorada ao fim de 15 minutos.
 
 Os resultados ficam guardados (os últimos `STORAGE_READINESS_KEEP`, 30 por omissão, por array),
 tanto os manuais como os agendados, incluindo os que não conseguiram ler o array:
 - a página Storage mostra em cada array o último resultado (**Ready**, **Not ready · N errors**,
-  **Check failed** ou **Not checked**), e o bloco do array mostra o detalhe;
+  **Check failed** ou **Not checked**), e o bloco do array mostra o detalhe e, em **History**, os
+  resultados guardados, com a indicação **changed** onde o resultado mudou em relação ao anterior;
 - `GET /api/v1/storage/systems/{id}/readiness` devolve o último resultado (404 se nunca foi
   verificado) e `GET /api/v1/storage/systems/{id}/readiness/history` o histórico, do mais recente
   para o mais antigo, sem o detalhe das verificações;
@@ -1338,6 +1343,7 @@ scripts/    smoke-test.sh
 | POST | `/api/v1/alerts/evaluate` | admin |
 | GET/POST/PATCH/DELETE | `/api/v1/notification-channels[/{id}]`, POST `/notification-channels/{id}/test` | admin |
 | POST | `/api/v1/storage/systems/{id}/readiness` | admin, operator, engineers, automation |
+| GET | `/api/v1/storage/systems/{id}/readiness`, `/storage/systems/{id}/readiness/history` | autenticado |
 | GET | `/api/v1/san/fabrics`, `/san/switches`, `/san/switches/{id}`, `/san/logins` (filtros: `q`, `kind`), `/san/zones` (filtro: `q`), `/san/redundancy` | autenticado |
 | GET | `/api/v1/compute/summary`, `/compute/clusters`, `/compute/hosts[/{id}]` (filtros: `device_id`, `cluster`, `q`), `/compute/vms[/{id}]` (filtros: `device_id`, `cluster`, `host`, `datastore`, `network`, `power_state`, `templates`, `q`, `limit`, `offset`), `/compute/datastores`, `/compute/networks`, `/compute/connections` (filtros: `device_id`, `kind`, `host`) | autenticado |
 | GET | `/api/v1/audit` (filtros: `user`, `action`, `outcome`, `target_type`, `target_id`, `since`, `until`, `q`, `limit`, `offset`), `/audit/actions`, `/audit/export.csv` | admin, auditor |

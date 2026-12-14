@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { StorageParams } from "../types/api";
+import type { ReadinessReport, StorageParams } from "../types/api";
 import {
   canProvision,
   formatCapacity,
   readinessBadge,
+  readinessHistory,
   splitList,
   storageJobSummary,
   storageRules,
@@ -146,5 +147,38 @@ describe("readiness badge", () => {
     const ok = readinessBadge({ ...base, trigger: "manual" });
     expect(ok.label).toBe("Ready");
     expect(ok.title).toContain("Manual check");
+  });
+});
+
+describe("readinessHistory", () => {
+  const report = (over: Partial<ReadinessReport>): ReadinessReport => ({
+    device_id: 1,
+    hostname: "nimble-grp01",
+    checked_at: "2026-12-14T10:00:00Z",
+    trigger: "scheduled",
+    ready: true,
+    errors: 0,
+    warnings: 0,
+    summary: "no errors",
+    failure: null,
+    checks: [],
+    ...over,
+  });
+
+  it("marks where the outcome changed, newest first", () => {
+    const rows = readinessHistory([
+      report({ ready: false, errors: 2, summary: "2 error(s)" }),
+      report({ trigger: "manual" }),
+      report({}),
+      report({ ready: false, summary: "could not be checked", failure: "timed out" }),
+    ]);
+    expect(rows.map((r) => r.badge.label)).toEqual(["Not ready · 2 errors", "Ready", "Ready", "Check failed"]);
+    expect(rows.map((r) => r.changed)).toEqual([true, false, true, false]);
+    expect(rows[1].trigger).toBe("manual");
+    expect(rows[3].detail).toBe("timed out");
+  });
+
+  it("is empty without results", () => {
+    expect(readinessHistory([])).toEqual([]);
   });
 });

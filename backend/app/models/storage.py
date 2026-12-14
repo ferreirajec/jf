@@ -84,3 +84,16 @@ class StorageReadiness(Base):
     # [{area, status, detail}]; empty when the array could not be read
     checks: Mapped[list[dict]] = mapped_column(JSON, default=list)
     failure: Mapped[str | None] = mapped_column(Text)  # why the array could not be read
+
+
+class StorageReadinessLock(Base):
+    """An array whose update-readiness checks are running: one run at a time per array, on
+    request or scheduled, across the API and every worker. A lock older than a few minutes
+    is left by a run that died, and is taken over."""
+
+    __tablename__ = "storage_readiness_locks"
+
+    device_id: Mapped[int] = mapped_column(
+        ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True
+    )
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
