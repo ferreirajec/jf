@@ -315,7 +315,7 @@ async def test_create_validation(client, users, ontap_sim, queued_jobs):
         ({"svm": "svm_san"}, 422, "NFS is not enabled"),
         ({"nfs_clients": []}, 422, "NFS clients"),
         ({"nfs_clients": ["not-an-ip"]}, 422, "not an IP"),
-        ({"pool": None}, 422, "aggregate and a size"),
+        ({"pool": None}, 422, "and a size"),
     ]:
         r = await client.post(
             "/api/v1/jobs/storage", headers=h, json={"device_id": device_id, **NFS, **change}

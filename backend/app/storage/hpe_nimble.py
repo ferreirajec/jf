@@ -23,14 +23,24 @@ from typing import Any
 from app.compute.base import norm_wwn
 from app.plugins.base import DiscoveryResult, HealthSensorInfo, InventoryItemInfo
 from app.storage.base import (
+    Hooks,
     LunInfo,
+    Operation,
     PoolInfo,
     StorageError,
     StorageInventory,
     SvmInfo,
     VolumeInfo,
+    gib,
 )
-from app.storage.hpe_common import HpeRestClient, in_subnet, mib
+from app.storage.hpe_common import (
+    HpeRestClient,
+    in_subnet,
+    initiator_list,
+    mib,
+    mib_of,
+    thin_room,
+)
 
 PAGE = 1000
 _STATUS = {"ok": "ok", "degraded": "warning", "failed": "critical", "critical": "critical"}
@@ -58,10 +68,25 @@ def nimble_eui(serial: str | None) -> str | None:
     return f"eui.{serial.lower()}" if serial else None
 
 
+# Volume names: up to 215 letters, digits, '-', '.' and ':', not starting with '-', '.', ':'.
+VOLUME_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:-]{0,214}$")
+
+
+def igroup_name(volume: str) -> str:
+    """The initiator group DCM creates for a volume's hosts."""
+    return f"{volume}-ig"
+
+
 class NimbleDriver(HpeRestClient):
     platform = "hpe_nimble"
     vendor = "HPE"
     token_header = "X-Auth-Token"
+    # Provisioning (see run): block volumes, thin, grown but never shrunk.
+    protocols = ("iscsi", "fc", "none")
+    volume_name = VOLUME_NAME
+    volume_name_hint = "letters, digits, '-', '.' and ':' (not first), up to 215"
+    pool_term = "pool"
+    can_shrink = False
 
     async def login(self) -> None:
         body = await self.request(
@@ -87,12 +112,15 @@ class NimbleDriver(HpeRestClient):
             return "; ".join(m.get("text") or m.get("code") or "" for m in messages)
         return None
 
-    async def list(self, obj: str) -> list[dict]:
+    async def list(self, obj: str, **filters: Any) -> list[dict]:
+        """Every row of a list, page by page; ``filters`` are field = value queries."""
         out: list[dict] = []
         start = 0
         while True:
             body = await self.request(
-                "GET", f"/v1/{obj}/detail", params={"startRow": start, "endRow": start + PAGE}
+                "GET",
+                f"/v1/{obj}/detail",
+                params={**filters, "startRow": start, "endRow": start + PAGE},
             )
             rows = body.get("data") or []
             out.extend(rows)
@@ -130,6 +158,170 @@ class NimbleDriver(HpeRestClient):
         )
         result.storage = await self.inventory(group, arrays)
         return result
+
+    # --- provisioning ------------------------------------------------------------------
+
+    async def run(self, op: Operation, hooks: Hooks, dry_run: bool, max_usage: float) -> str:
+        """Pre-checks, then the change unless it is a dry run. Returns a summary."""
+        await hooks.step("pre-checks")
+        groups = await self.list("groups")
+        group = groups[0] if groups else {}
+        if op.svm != group.get("name"):
+            raise StorageError(f"this array is group {group.get('name')}, not {op.svm}")
+        if op.kind == "create-volume":
+            return await self._create(op, group, hooks, dry_run, max_usage)
+        volume = await self._volume(op.name)
+        if volume is None:
+            raise StorageError(f"volume {op.name} does not exist")
+        if op.kind == "resize-volume":
+            return await self._grow(op, volume, hooks, dry_run, max_usage)
+        if op.kind == "delete-volume":
+            return await self._delete(op, volume, hooks, dry_run)
+        raise StorageError(f"unknown operation {op.kind!r}")
+
+    async def _volume(self, name: str) -> dict | None:
+        rows = await self.list("volumes", name=name)
+        return rows[0] if rows else None
+
+    async def _pool_room(self, name: str, max_usage: float) -> tuple[dict, str]:
+        rows = await self.list("pools", name=name)
+        if not rows:
+            raise StorageError(f"pool {name} does not exist")
+        pool = rows[0]
+        return pool, thin_room(f"pool {name}", pool.get("capacity"), pool.get("usage"), max_usage)
+
+    async def _create(
+        self, op: Operation, group: dict, hooks: Hooks, dry_run: bool, max_usage: float
+    ) -> str:
+        assert op.size_bytes and op.pool
+        if not VOLUME_NAME.match(op.name):
+            raise StorageError(f"{op.name!r} is not a valid volume name")
+        if await self._volume(op.name):
+            raise StorageError(f"volume {op.name} already exists")
+        pool, room = await self._pool_room(op.pool, max_usage)
+        hosts: list[str] = []
+        if op.protocol != "none":
+            enabled = group.get("fc_enabled" if op.protocol == "fc" else "iscsi_enabled", True)
+            if not enabled:
+                raise StorageError(f"{op.protocol.upper()} is not enabled on group {op.svm}")
+            hosts = initiator_list(op.protocol, op.initiators)
+        await hooks.log(f"Pre-checks passed. {room}\n")
+        plan = f"volume {op.name} ({gib(op.size_bytes)}) in pool {op.pool}"
+        if hosts:
+            plan += f", {op.protocol.upper()} access for {', '.join(hosts)}"
+        if dry_run:
+            return f"pre-checks passed: would create {plan}; {room}"
+
+        await hooks.check_cancel()
+        await hooks.step("create volume")
+        body = await self.request(
+            "POST",
+            "/v1/volumes",
+            json={
+                "data": {
+                    "name": op.name,
+                    "size": mib_of(op.size_bytes),
+                    "pool_id": pool.get("id"),
+                    "description": "created by DCM",
+                }
+            },
+        )
+        vol_id = (body.get("data") or {}).get("id")
+        if hosts:
+            await hooks.step("map volume")
+            igroup = await self._igroup(op, hosts)
+            await self.request(
+                "POST",
+                "/v1/access_control_records",
+                json={"data": {"vol_id": vol_id, "initiator_group_id": igroup["id"]}},
+            )
+        return f"created {plan}"
+
+    async def _igroup(self, op: Operation, hosts: list[str]) -> dict:
+        """The volume's initiator group: an existing one of the same name must hold the
+        same initiators."""
+        name = igroup_name(op.name)
+        rows = await self.list("initiator_groups", name=name)
+        if rows:
+            have = {
+                (i.get("iqn") or i.get("wwpn") or "").lower()
+                for i in (rows[0].get("iscsi_initiators") or [])
+                + (rows[0].get("fc_initiators") or [])
+            }
+            if have != set(hosts):
+                raise StorageError(f"initiator group {name} exists with other initiators")
+            return rows[0]
+        data: dict[str, Any] = {
+            "name": name,
+            "description": f"hosts of volume {op.name}, created by DCM",
+            "access_protocol": op.protocol,
+        }
+        if op.protocol == "fc":
+            data["fc_initiators"] = [{"wwpn": w} for w in hosts]
+        else:
+            data["iscsi_initiators"] = [
+                {"label": f"{op.name}-{n}", "iqn": iqn} for n, iqn in enumerate(hosts, 1)
+            ]
+        body = await self.request("POST", "/v1/initiator_groups", json={"data": data})
+        return body.get("data") or {}
+
+    async def _grow(
+        self, op: Operation, volume: dict, hooks: Hooks, dry_run: bool, max_usage: float
+    ) -> str:
+        assert op.size_bytes
+        current = mib(volume.get("size")) or 0
+        if op.size_bytes == current:
+            raise StorageError(f"volume {op.name} is already {gib(current)}")
+        if op.size_bytes < current:
+            raise StorageError(
+                f"volume {op.name} is {gib(current)}: DCM grows volumes but never shrinks them"
+            )
+        _, room = await self._pool_room(volume.get("pool_name") or "", max_usage)
+        await hooks.log(f"Pre-checks passed; {room}\n")
+        plan = f"volume {op.name} from {gib(current)} to {gib(op.size_bytes)}"
+        if dry_run:
+            return f"pre-checks passed: would resize {plan}; {room}"
+        await hooks.check_cancel()
+        await hooks.step("resize volume")
+        await self.request(
+            "PUT", f"/v1/volumes/{volume['id']}", json={"data": {"size": mib_of(op.size_bytes)}}
+        )
+        return f"resized {plan}"
+
+    async def _delete(self, op: Operation, volume: dict, hooks: Hooks, dry_run: bool) -> str:
+        if volume.get("num_snaps"):
+            raise StorageError(
+                f"volume {op.name} has {volume['num_snaps']} snapshot(s); "
+                "delete them on the array first"
+            )
+        acrs = await self.list("access_control_records", vol_id=volume["id"])
+        groups = sorted({a.get("initiator_group_name") or "?" for a in acrs})
+        extra = f", exported to {', '.join(groups)}" if acrs else ""
+        await hooks.log(f"Pre-checks passed: {op.name} ({gib(mib(volume.get('size')))}){extra}\n")
+        if dry_run:
+            return f"pre-checks passed: would delete volume {op.name}{extra}"
+        await hooks.check_cancel()
+        if acrs:
+            await hooks.step("unmap volume")
+            for acr in acrs:
+                await self.request("DELETE", f"/v1/access_control_records/{acr['id']}")
+        await hooks.step("delete volume")
+        if volume.get("online", True):
+            await self.request(
+                "PUT",
+                f"/v1/volumes/{volume['id']}",
+                json={"data": {"online": False, "force": True}},
+            )
+        await self.request("DELETE", f"/v1/volumes/{volume['id']}")
+        await self._cleanup(op, hooks)
+        return f"deleted volume {op.name}{extra}"
+
+    async def _cleanup(self, op: Operation, hooks: Hooks) -> None:
+        """Remove the initiator group DCM created for the volume, when nothing uses it."""
+        for igroup in await self.list("initiator_groups", name=igroup_name(op.name)):
+            if not await self.list("access_control_records", initiator_group_id=igroup["id"]):
+                await hooks.step("clean up")
+                await self.request("DELETE", f"/v1/initiator_groups/{igroup['id']}")
 
     async def inventory(self, group: dict, arrays: list[dict]) -> StorageInventory:
         pools = await self.list("pools")

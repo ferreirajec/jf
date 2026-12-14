@@ -3,7 +3,6 @@ same approval workflow as firmware upgrades. One job changes one volume on one a
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -40,14 +39,15 @@ from app.models import (
 from app.models.job import ACTIVE_JOB_STATUSES
 from app.storage.base import GIB, Hooks, Operation, StorageError, gib
 from app.storage.drivers import DRIVERS, PROVISIONING_PLATFORMS
+from app.storage.hpe_common import initiator_list
 from app.storage.service import driver_for_device
 from app.vault.credentials import unusable
 
 logger = structlog.get_logger("dcm.storage")
 
 OPERATIONS = ("create-volume", "resize-volume", "delete-volume")
-PROTOCOLS = ("nfs", "iscsi", "none")
-VOLUME_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,199}$")
+PROTOCOLS = ("nfs", "iscsi", "fc", "none")
+SVM_PROTOCOL = {"nfs": "nfs", "iscsi": "iscsi", "fc": "fcp"}  # as the inventory names them
 
 
 @dataclass
@@ -86,8 +86,11 @@ async def _check(db: AsyncSession, req: StorageRequest) -> None:
     reason = ineligible_reason(device)
     if reason:
         raise JobError(422, f"{device.hostname}: {reason}")
-    if not VOLUME_NAME.match(req.name):
-        raise JobError(422, "Volume names start with a letter or _ and use letters, digits and _")
+    driver = DRIVERS[device.api_platform or "netapp_ontap"]
+    ontap = driver.platform == "netapp_ontap"
+    term = driver.pool_term[0].upper() + driver.pool_term[1:]
+    if not driver.volume_name.match(req.name):
+        raise JobError(422, f"Volume names: {driver.volume_name_hint}")
     svms = {
         s.name: s
         for s in await db.scalars(select(StorageSvm).where(StorageSvm.device_id == device.id))
@@ -95,10 +98,11 @@ async def _check(db: AsyncSession, req: StorageRequest) -> None:
     if not svms:
         raise JobError(422, f"{device.hostname}: no storage inventory yet; run a discovery first")
     svm = svms.get(req.svm)
+    where = "SVM" if ontap else "System"
     if svm is None:
-        raise JobError(422, f"SVM {req.svm} not found on {device.hostname}")
+        raise JobError(422, f"{where} {req.svm} not found on {device.hostname}")
     if svm.state not in (None, "running"):
-        raise JobError(422, f"SVM {req.svm} is {svm.state}")
+        raise JobError(422, f"{where} {req.svm} is {svm.state}")
     volume = await db.scalar(
         select(StorageVolume).where(
             StorageVolume.device_id == device.id,
@@ -108,31 +112,43 @@ async def _check(db: AsyncSession, req: StorageRequest) -> None:
     )
     if req.operation == "create-volume":
         if volume is not None:
-            raise JobError(409, f"Volume {req.name} already exists on SVM {req.svm}")
+            raise JobError(409, f"Volume {req.name} already exists on {where} {req.svm}")
         if not req.pool or not req.size_bytes:
-            raise JobError(422, "Choose an aggregate and a size")
+            raise JobError(422, f"Choose {'an' if ontap else 'a'} {driver.pool_term} and a size")
         pool = await db.scalar(
             select(StoragePool).where(
                 StoragePool.device_id == device.id, StoragePool.name == req.pool
             )
         )
         if pool is None:
-            raise JobError(422, f"Aggregate {req.pool} not found on {device.hostname}")
+            raise JobError(422, f"{term} {req.pool} not found on {device.hostname}")
         if pool.available_bytes is not None and req.size_bytes > pool.available_bytes:
-            raise JobError(422, f"Aggregate {req.pool} has {gib(pool.available_bytes)} free")
-        if req.protocol != "none" and req.protocol not in (svm.protocols or []):
-            raise JobError(422, f"{req.protocol.upper()} is not enabled on SVM {req.svm}")
+            raise JobError(422, f"{term} {req.pool} has {gib(pool.available_bytes)} free")
+        if req.protocol not in driver.protocols:
+            raise JobError(
+                422,
+                f"{req.protocol.upper()} volumes cannot be provisioned on {device.hostname} "
+                f"(choose {', '.join(driver.protocols)})",
+            )
+        if req.protocol != "none" and SVM_PROTOCOL[req.protocol] not in (svm.protocols or []):
+            raise JobError(422, f"{req.protocol.upper()} is not enabled on {where} {req.svm}")
         if req.protocol == "nfs" and not req.nfs_clients:
             raise JobError(422, "List the NFS clients allowed to mount the volume")
-        if req.protocol == "iscsi":
-            if not req.initiators:
-                raise JobError(422, "List the iSCSI initiators (IQN) of the hosts")
+        if req.protocol in ("iscsi", "fc") and not req.initiators:
+            kind = "iSCSI initiators (IQN)" if req.protocol == "iscsi" else "FC WWPNs"
+            raise JobError(422, f"List the {kind} of the hosts")
+        if req.protocol in ("iscsi", "fc") and not ontap:
+            try:
+                req.initiators = initiator_list(req.protocol, req.initiators)
+            except StorageError as exc:
+                raise JobError(422, str(exc)) from None
+        if req.protocol == "iscsi" and ontap:
             req.lun_size_bytes = req.lun_size_bytes or int(req.size_bytes * 0.9)
             if req.lun_size_bytes > req.size_bytes:
                 raise JobError(422, "The LUN cannot be larger than its volume")
     else:
         if volume is None:
-            raise JobError(404, f"Volume {req.name} not found on SVM {req.svm}")
+            raise JobError(404, f"Volume {req.name} not found on {where} {req.svm}")
         if volume.is_svm_root:
             raise JobError(422, f"Volume {req.name} is the root volume of SVM {req.svm}")
         if req.operation == "resize-volume":
@@ -140,6 +156,12 @@ async def _check(db: AsyncSession, req: StorageRequest) -> None:
                 raise JobError(422, "Give the new size")
             if req.size_bytes == volume.size_bytes:
                 raise JobError(422, f"Volume {req.name} is already {gib(req.size_bytes)}")
+            if not driver.can_shrink and volume.size_bytes and req.size_bytes < volume.size_bytes:
+                raise JobError(
+                    422,
+                    f"Volume {req.name} is {gib(volume.size_bytes)}: volumes on "
+                    f"{device.hostname} can grow but not shrink",
+                )
             if volume.used_bytes and req.size_bytes < volume.used_bytes:
                 raise JobError(
                     422,
@@ -194,6 +216,7 @@ async def create_storage_job(db: AsyncSession, user: User, req: StorageRequest) 
     if window_end and window_end <= (scheduled or utcnow()):
         raise JobError(422, "The window must end after the start time")
     create = req.operation == "create-volume"
+    ontap = (req.device.api_platform or "netapp_ontap") == "netapp_ontap"
     params = {
         "operation": req.operation,
         "platform": req.device.api_platform or "netapp_ontap",
@@ -203,8 +226,8 @@ async def create_storage_job(db: AsyncSession, user: User, req: StorageRequest) 
         "size_bytes": req.size_bytes if req.operation != "delete-volume" else None,
         "protocol": req.protocol if create else None,
         "nfs_clients": req.nfs_clients if create and req.protocol == "nfs" else [],
-        "initiators": req.initiators if create and req.protocol == "iscsi" else [],
-        "os_type": req.os_type if create and req.protocol == "iscsi" else None,
+        "initiators": req.initiators if create and req.protocol in ("iscsi", "fc") else [],
+        "os_type": req.os_type if create and req.protocol == "iscsi" and ontap else None,
         "lun_size_bytes": req.lun_size_bytes if create and req.protocol == "iscsi" else None,
     }
     job = Job(

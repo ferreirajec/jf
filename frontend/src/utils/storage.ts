@@ -1,4 +1,4 @@
-import type { StorageParams } from "../types/api";
+import type { StorageParams, StorageProtocol } from "../types/api";
 
 const GIB = 1024 ** 3;
 
@@ -25,11 +25,12 @@ export function usageColor(percent: number | null, limit: number): string {
   return "bg-emerald-500";
 }
 
-/** Same rule as the backend: start with a letter or _, then letters, digits and _. */
-export function volumeNameError(name: string): string | null {
+/** Same rules as the backend drivers. ONTAP: a letter or _, then letters, digits and _. */
+export function volumeNameError(name: string, platform?: string | null): string | null {
   if (!name) return "required";
-  if (name.length > 200) return "at most 200 characters";
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return "letters, digits and _ only, not starting with a digit";
+  const rules = storageRules(platform);
+  if (name.length > rules.maxName) return `at most ${rules.maxName} characters`;
+  if (!rules.namePattern.test(name)) return rules.nameHint;
   return null;
 }
 
@@ -54,8 +55,10 @@ export function storageJobSummary(p: StorageParams): string {
   if (p.operation === "create-volume") {
     if (p.pool) parts.push(p.pool);
     if (p.protocol === "nfs") parts.push(`NFS for ${p.nfs_clients.join(", ")}`);
-    if (p.protocol === "iscsi")
+    if (p.protocol === "iscsi" && p.lun_size_bytes)
       parts.push(`iSCSI LUN ${formatCapacity(p.lun_size_bytes)} for ${p.initiators.join(", ")}`);
+    else if (p.protocol === "iscsi") parts.push(`iSCSI for ${p.initiators.join(", ")}`);
+    if (p.protocol === "fc") parts.push(`FC for ${p.initiators.join(", ")}`);
   }
   return parts.join(" · ");
 }
@@ -66,6 +69,11 @@ export const STORAGE_STEP_LABELS: Record<string, string> = {
   "create volume": "creating the volume",
   "create LUN": "creating the LUN",
   "map LUN": "mapping the LUN",
+  "map volume": "giving the hosts access",
+  "create host": "creating the host",
+  "export volume": "exporting the volume",
+  "unmap volume": "removing the hosts' access",
+  "unexport volume": "unexporting the volume",
   "resize volume": "resizing",
   "delete LUNs": "deleting the LUNs",
   "delete volume": "deleting the volume",
@@ -74,8 +82,63 @@ export const STORAGE_STEP_LABELS: Record<string, string> = {
 
 export const STORAGE_PLATFORMS = ["netapp_ontap", "hpe_nimble", "hpe_alletra"] as const;
 
-/** Volume / LUN provisioning through DCM jobs: ONTAP only for now. */
-export const PROVISIONING_PLATFORMS: readonly string[] = ["netapp_ontap"];
+/** Volume / LUN provisioning through DCM jobs. */
+export const PROVISIONING_PLATFORMS: readonly string[] = ["netapp_ontap", "hpe_nimble", "hpe_alletra"];
+
+/** What a provisioning request may ask of each platform (the backend checks the same). */
+export interface StorageRules {
+  protocols: StorageProtocol[];
+  namePattern: RegExp;
+  maxName: number;
+  nameHint: string;
+  canShrink: boolean;
+  /** ONTAP: a LUN inside the volume, with its own size and OS type. HPE: the volume is the LUN. */
+  separateLun: boolean;
+  /** Thin volumes take space only as data is written. */
+  thin: boolean;
+  /** What happens to the hosts' access objects. */
+  accessHint: string;
+}
+
+const ONTAP_RULES: StorageRules = {
+  protocols: ["nfs", "iscsi", "none"],
+  namePattern: /^[A-Za-z_][A-Za-z0-9_]*$/,
+  maxName: 200,
+  nameHint: "letters, digits and _ only, not starting with a digit",
+  canShrink: true,
+  separateLun: true,
+  thin: false,
+  accessHint: "The hosts that see the LUN; an igroup is created for them",
+};
+
+export const STORAGE_RULES: Record<string, StorageRules> = {
+  netapp_ontap: ONTAP_RULES,
+  hpe_nimble: {
+    protocols: ["iscsi", "fc", "none"],
+    namePattern: /^[A-Za-z0-9][A-Za-z0-9.:-]*$/,
+    maxName: 215,
+    nameHint: "letters, digits, '-', '.' and ':' (not first)",
+    canShrink: false,
+    separateLun: false,
+    thin: true,
+    accessHint: "The hosts that see the volume; an initiator group <volume>-ig is created for them",
+  },
+  hpe_alletra: {
+    protocols: ["iscsi", "fc", "none"],
+    namePattern: /^[A-Za-z0-9_.-]+$/,
+    maxName: 31,
+    nameHint: "letters, digits, '.', '-' and '_'",
+    canShrink: false,
+    separateLun: false,
+    thin: true,
+    accessHint:
+      "The hosts that see the volume: exported to the hosts the array knows them by; the others go in a new host dcm-<volume>",
+  },
+};
+
+export function storageRules(platform: string | null | undefined): StorageRules {
+  return STORAGE_RULES[storagePlatform(platform)] ?? ONTAP_RULES;
+}
 
 export interface StorageTerms {
   pools: string;

@@ -404,7 +404,7 @@ export interface UpgradeParams {
 }
 
 export type StorageOperation = "create-volume" | "resize-volume" | "delete-volume";
-export type StorageProtocol = "nfs" | "iscsi" | "none";
+export type StorageProtocol = "nfs" | "iscsi" | "fc" | "none";
 
 export interface StorageParams {
   operation: StorageOperation;

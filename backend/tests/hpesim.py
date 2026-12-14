@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import re
 import secrets
 import tempfile
 import threading
@@ -59,6 +60,7 @@ def _nimble_volume(id_, name, size_gib, used_gib, groups, online=True):
         "vol_state": "online" if online else "offline",
         "serial_number": NIMBLE_SERIALS[name],
         "total_usage_bytes": used_gib * GiB,
+        "num_snaps": 0,
         "access_control_records": [{"initiator_group_name": g} for g in groups],
     }
 
@@ -312,6 +314,63 @@ def wsapi_data(node_down: bool = False) -> dict:
 # --- the servers ----------------------------------------------------------------------------
 
 
+NIMBLE_GROUPS = {
+    # initiator group -> (protocol, initiators)
+    "esx-cluster": ("iscsi", ["iqn.1998-01.com.vmware:esx01", "iqn.1998-01.com.vmware:esx02"]),
+    "hv-cluster": ("iscsi", ["iqn.1991-05.com.microsoft:hv01.lab.local"]),
+    "hv-backup": ("fc", ["10:00:00:90:fa:1b:2c:3d"]),
+}
+WSAPI_HOSTS = {
+    "esx01": (["iqn.1998-01.com.vmware:esx01"], ["2100F4E9D4A1B2C3"]),
+    "esx02": (["iqn.1998-01.com.vmware:esx02"], []),
+    "sql-host": ([], ["10000090FA1B2C3D"]),
+}
+NIMBLE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:-]{0,214}$")
+WSAPI_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,31}$")
+
+
+def _nimble_state() -> dict[str, list[dict]]:
+    data = nimble_data()
+    groups = []
+    for n, (name, (protocol, initiators)) in enumerate(NIMBLE_GROUPS.items(), 1):
+        group = {"id": f"02{n:040x}", "name": name, "access_protocol": protocol}
+        key = "fc_initiators" if protocol == "fc" else "iscsi_initiators"
+        field = "wwpn" if protocol == "fc" else "iqn"
+        group[key] = [{field: i} for i in initiators]
+        groups.append(group)
+    by_name = {g["name"]: g for g in groups}
+    acrs = []
+    for v in data["volumes"]:
+        for record in v.pop("access_control_records"):
+            g = by_name[record["initiator_group_name"]]
+            acrs.append(
+                {
+                    "id": f"0d{len(acrs) + 1:040x}",
+                    "vol_id": v["id"],
+                    "vol_name": v["name"],
+                    "initiator_group_id": g["id"],
+                    "initiator_group_name": g["name"],
+                }
+            )
+    data["initiator_groups"] = groups
+    data["access_control_records"] = acrs
+    return data
+
+
+def _wsapi_state() -> dict:
+    data = wsapi_data()
+    data["hosts"] = [
+        {
+            "id": n,
+            "name": name,
+            "iSCSIPaths": [{"name": i} for i in iscsi],
+            "FCPaths": [{"wwn": w} for w in fc],
+        }
+        for n, (name, (iscsi, fc)) in enumerate(WSAPI_HOSTS.items(), 1)
+    ]
+    return data
+
+
 @dataclass
 class State:
     kind: str
@@ -321,6 +380,12 @@ class State:
     closed: int = 0
     node_down: bool = False
     deny: set[str] = field(default_factory=set)  # paths answered 403 (a limited role)
+    fail: set[str] = field(default_factory=set)  # "METHOD /path" prefixes answered 500
+    data: dict = field(default_factory=dict)  # what the array holds; changed by the writes
+    counter: int = 100
+
+    def __post_init__(self) -> None:
+        self.reset()
 
     def reset(self) -> None:
         self.requests.clear()
@@ -328,30 +393,72 @@ class State:
         self.closed = 0
         self.node_down = False
         self.deny = set()
+        self.fail = set()
+        self.data = _nimble_state() if self.kind == "nimble" else _wsapi_state()
+        self.counter = 100
+
+    def next_id(self) -> int:
+        self.counter += 1
+        return self.counter
+
+    @property
+    def writes(self) -> list[str]:
+        """The changes asked of the array (not the session logins and logouts)."""
+        return [
+            r
+            for r in self.requests
+            if r.split()[0] in ("POST", "PUT", "DELETE")
+            and "/v1/tokens" not in r
+            and "/api/v1/credentials" not in r
+        ]
 
 
-def _app(state: State) -> FastAPI:
+def _app(state: State, failure: JSONResponse) -> FastAPI:
     app = FastAPI()
 
     @app.middleware("http")
     async def log(request: Request, call_next):
         query = f"?{request.url.query}" if request.url.query else ""
-        state.requests.append(f"{request.method} {request.url.path}{query}")
+        line = f"{request.method} {request.url.path}"
+        state.requests.append(line + query)
+        if any(line.startswith(f) for f in state.fail):
+            return failure
         return await call_next(request)
 
     return app
 
 
 def build_nimble(state: State) -> FastAPI:
-    app = _app(state)
-
     def error(status: int, code: str, text: str) -> JSONResponse:
         return JSONResponse({"messages": [{"code": code, "text": text}]}, status_code=status)
 
+    app = _app(state, error(500, "SM_http_internal_error", "Internal error (simulated)"))
+    data = lambda: state.data  # noqa: E731 - replaced on reset
+
+    def authorised(request: Request) -> bool:
+        return request.headers.get("x-auth-token") in state.sessions
+
+    def find(obj: str, id_: str) -> dict | None:
+        return next((r for r in data()[obj] if r["id"] == id_), None)
+
+    def acrs_of(**match) -> list[dict]:
+        return [
+            a for a in data()["access_control_records"] if all(a[k] == v for k, v in match.items())
+        ]
+
+    def volume_view(v: dict) -> dict:
+        records = acrs_of(vol_id=v["id"])
+        return {
+            **v,
+            "access_control_records": [
+                {"id": a["id"], "initiator_group_name": a["initiator_group_name"]} for a in records
+            ],
+        }
+
     @app.post("/v1/tokens")
     async def login(request: Request):
-        data = (await request.json()).get("data") or {}
-        if (data.get("username"), data.get("password")) != (USERNAME, PASSWORD):
+        body = (await request.json()).get("data") or {}
+        if (body.get("username"), body.get("password")) != (USERNAME, PASSWORD):
             return error(401, "SM_http_unauthorized", "Authentication failed")
         token = secrets.token_hex(16)
         state.sessions.add(token)
@@ -364,30 +471,166 @@ def build_nimble(state: State) -> FastAPI:
         return {"data": {}}
 
     @app.get("/v1/{obj}/detail")
-    async def detail(obj: str, request: Request, startRow: int = 0, endRow: int | None = None):  # noqa: N803
-        if request.headers.get("x-auth-token") not in state.sessions:
+    async def detail(obj: str, request: Request):
+        if not authorised(request):
             return error(401, "SM_http_unauthorized", "Session token is invalid")
         if obj in state.deny:
             return error(403, "SM_http_forbidden", "Permission denied")
-        rows = nimble_data(state.node_down).get(obj)
+        if obj == "controllers":
+            rows = nimble_data(state.node_down)["controllers"]
+        elif obj == "volumes":
+            rows = [volume_view(v) for v in data()["volumes"]]
+        else:
+            rows = data().get(obj)
         if rows is None:
             return error(404, "SM_http_not_found", f"Object {obj} not found")
-        end = min(endRow if endRow is not None else len(rows), startRow + state.page_size)
-        return {
-            "startRow": startRow,
-            "endRow": end,
-            "totalRows": len(rows),
-            "data": rows[startRow:end],
+        query = dict(request.query_params)
+        start = int(query.pop("startRow", 0))
+        end_row = query.pop("endRow", None)
+        rows = [r for r in rows if all(str(r.get(k)) == v for k, v in query.items())]
+        end = min(int(end_row) if end_row is not None else len(rows), start + state.page_size)
+        return {"startRow": start, "endRow": end, "totalRows": len(rows), "data": rows[start:end]}
+
+    @app.post("/v1/volumes")
+    async def create_volume(request: Request):
+        if not authorised(request):
+            return error(401, "SM_http_unauthorized", "Session token is invalid")
+        body = (await request.json()).get("data") or {}
+        name = body.get("name") or ""
+        if not NIMBLE_NAME.match(name):
+            return error(400, "SM_invalid_arg_value", f"Invalid value for name: {name}")
+        if any(v["name"] == name for v in data()["volumes"]):
+            return error(409, "SM_eexist", f"Volume {name} already exists")
+        pool = find("pools", body.get("pool_id") or "")
+        if pool is None:
+            return error(404, "SM_enoent", "Pool not found")
+        if not isinstance(body.get("size"), int) or body["size"] <= 0:
+            return error(400, "SM_invalid_arg_value", "Invalid value for size")
+        n = state.next_id()
+        volume = {
+            "id": f"06{n:040x}",
+            "name": name,
+            "size": body["size"],
+            "pool_name": pool["name"],
+            "online": True,
+            "vol_state": "online",
+            "serial_number": f"6f4c0e2b9a1d7e3a6c9ce9{n:010x}",
+            "total_usage_bytes": 0,
+            "num_snaps": 0,
+            "description": body.get("description"),
         }
+        data()["volumes"].append(volume)
+        return JSONResponse({"data": volume_view(volume)}, status_code=201)
+
+    @app.put("/v1/volumes/{vol_id}")
+    async def update_volume(vol_id: str, request: Request):
+        if not authorised(request):
+            return error(401, "SM_http_unauthorized", "Session token is invalid")
+        volume = find("volumes", vol_id)
+        if volume is None:
+            return error(404, "SM_enoent", "Volume not found")
+        body = (await request.json()).get("data") or {}
+        if "size" in body:
+            if body["size"] < volume["size"] and not body.get("force"):
+                return error(400, "SM_vol_size_decrease", "Reducing the size needs force")
+            volume["size"] = body["size"]
+        if "online" in body:
+            if not body["online"] and acrs_of(vol_id=vol_id) and not body.get("force"):
+                return error(409, "SM_vol_has_connections", "The volume has connections")
+            volume["online"] = bool(body["online"])
+            volume["vol_state"] = "online" if volume["online"] else "offline"
+        return {"data": volume_view(volume)}
+
+    @app.delete("/v1/volumes/{vol_id}")
+    async def delete_volume(vol_id: str, request: Request):
+        if not authorised(request):
+            return error(401, "SM_http_unauthorized", "Session token is invalid")
+        volume = find("volumes", vol_id)
+        if volume is None:
+            return error(404, "SM_enoent", "Volume not found")
+        if volume["online"]:
+            return error(409, "SM_vol_not_offline_on_delete", "Take the volume offline first")
+        if acrs_of(vol_id=vol_id):
+            return error(409, "SM_vol_has_acr", "The volume has access control records")
+        data()["volumes"].remove(volume)
+        return {"data": {}}
+
+    @app.post("/v1/initiator_groups")
+    async def create_igroup(request: Request):
+        if not authorised(request):
+            return error(401, "SM_http_unauthorized", "Session token is invalid")
+        body = (await request.json()).get("data") or {}
+        if any(g["name"] == body.get("name") for g in data()["initiator_groups"]):
+            return error(409, "SM_eexist", f"Initiator group {body.get('name')} already exists")
+        group = {
+            "id": f"02{state.next_id():040x}",
+            "name": body.get("name"),
+            "access_protocol": body.get("access_protocol"),
+            "iscsi_initiators": body.get("iscsi_initiators") or [],
+            "fc_initiators": body.get("fc_initiators") or [],
+        }
+        data()["initiator_groups"].append(group)
+        return JSONResponse({"data": group}, status_code=201)
+
+    @app.delete("/v1/initiator_groups/{group_id}")
+    async def delete_igroup(group_id: str, request: Request):
+        if not authorised(request):
+            return error(401, "SM_http_unauthorized", "Session token is invalid")
+        group = find("initiator_groups", group_id)
+        if group is None:
+            return error(404, "SM_enoent", "Initiator group not found")
+        if acrs_of(initiator_group_id=group_id):
+            return error(409, "SM_igroup_in_use", "The initiator group has access records")
+        data()["initiator_groups"].remove(group)
+        return {"data": {}}
+
+    @app.post("/v1/access_control_records")
+    async def create_acr(request: Request):
+        if not authorised(request):
+            return error(401, "SM_http_unauthorized", "Session token is invalid")
+        body = (await request.json()).get("data") or {}
+        volume = find("volumes", body.get("vol_id") or "")
+        group = find("initiator_groups", body.get("initiator_group_id") or "")
+        if volume is None or group is None:
+            return error(404, "SM_enoent", "Volume or initiator group not found")
+        acr = {
+            "id": f"0d{state.next_id():040x}",
+            "vol_id": volume["id"],
+            "vol_name": volume["name"],
+            "initiator_group_id": group["id"],
+            "initiator_group_name": group["name"],
+        }
+        data()["access_control_records"].append(acr)
+        return JSONResponse({"data": acr}, status_code=201)
+
+    @app.delete("/v1/access_control_records/{acr_id}")
+    async def delete_acr(acr_id: str, request: Request):
+        if not authorised(request):
+            return error(401, "SM_http_unauthorized", "Session token is invalid")
+        acr = find("access_control_records", acr_id)
+        if acr is None:
+            return error(404, "SM_enoent", "Access control record not found")
+        data()["access_control_records"].remove(acr)
+        return {"data": {}}
 
     return app
 
 
 def build_wsapi(state: State) -> FastAPI:
-    app = _app(state)
-
     def error(status: int, code: int, desc: str) -> JSONResponse:
         return JSONResponse({"code": code, "desc": desc}, status_code=status)
+
+    app = _app(state, error(500, 0, "internal error (simulated)"))
+    data = lambda: state.data  # noqa: E731 - replaced on reset
+
+    def authorised(request: Request) -> bool:
+        return request.headers.get("x-hp3par-wsapi-sessionkey") in state.sessions
+
+    def named(obj: str, name: str) -> dict | None:
+        return next((r for r in data()[obj] if r["name"] == name), None)
+
+    def vluns(**match) -> list[dict]:
+        return [v for v in data()["vluns"] if all(v.get(k) == x for k, x in match.items())]
 
     @app.post("/api/v1/credentials")
     async def login(request: Request):
@@ -406,16 +649,151 @@ def build_wsapi(state: State) -> FastAPI:
 
     @app.get("/api/v1/{obj}")
     async def get(obj: str, request: Request):
-        if request.headers.get("x-hp3par-wsapi-sessionkey") not in state.sessions:
+        if not authorised(request):
             return error(403, 6, "invalid session key")
         if obj in state.deny:
             return error(403, 23, "the user does not have permission")
-        data = wsapi_data(state.node_down)
-        if obj in ("system", "capacity"):
-            return data[obj]
-        if obj not in data:
+        if obj in ("system", "ports"):
+            fresh = wsapi_data(state.node_down)[obj]
+            return fresh if obj == "system" else {"total": len(fresh), "members": fresh}
+        if obj == "capacity":
+            return data()["capacity"]
+        if obj not in data():
             return error(404, 7, f"resource {obj} not found")
-        return {"total": len(data[obj]), "members": data[obj]}
+        return {"total": len(data()[obj]), "members": data()[obj]}
+
+    @app.get("/api/v1/{obj}/{name}")
+    async def get_one(obj: str, name: str, request: Request):
+        if not authorised(request):
+            return error(403, 6, "invalid session key")
+        if obj not in ("volumes", "cpgs", "hosts"):
+            return error(404, 7, f"resource {obj} not found")
+        item = named(obj, name)
+        if item is None:
+            return error(404, 23, f"{obj[:-1]} {name} does not exist")
+        return item
+
+    @app.post("/api/v1/volumes")
+    async def create_volume(request: Request):
+        if not authorised(request):
+            return error(403, 6, "invalid session key")
+        body = await request.json()
+        name = body.get("name") or ""
+        if not WSAPI_NAME.match(name):
+            return error(400, 10, "invalid input: string length exceeds limit or bad characters")
+        if named("volumes", name):
+            return error(409, 22, "volume exists")
+        if not named("cpgs", body.get("cpg") or ""):
+            return error(404, 15, "CPG does not exist")
+        if not isinstance(body.get("sizeMiB"), int) or body["sizeMiB"] < 256:
+            return error(400, 11, "invalid volume size")
+        n = state.next_id()
+        volume = _wsapi_volume(n, name, body["cpg"], 0, 0)
+        volume["sizeMiB"] = body["sizeMiB"]
+        volume["comment"] = body.get("comment")
+        data()["volumes"].append(volume)
+        return JSONResponse(None, status_code=201, headers={"Location": f"/api/v1/volumes/{name}"})
+
+    @app.put("/api/v1/volumes/{name}")
+    async def modify_volume(name: str, request: Request):
+        if not authorised(request):
+            return error(403, 6, "invalid session key")
+        volume = named("volumes", name)
+        if volume is None:
+            return error(404, 23, f"volume {name} does not exist")
+        body = await request.json()
+        if body.get("action") != 3 or not isinstance(body.get("sizeMiB"), int):
+            return error(400, 29, "invalid action")
+        if body["sizeMiB"] <= 0:
+            return error(400, 11, "a volume can only grow")
+        volume["sizeMiB"] += body["sizeMiB"]
+        return {}
+
+    @app.delete("/api/v1/volumes/{name}")
+    async def delete_volume(name: str, request: Request):
+        if not authorised(request):
+            return error(403, 6, "invalid session key")
+        volume = named("volumes", name)
+        if volume is None:
+            return error(404, 23, f"volume {name} does not exist")
+        if vluns(volumeName=name):
+            return error(409, 34, "the volume is exported")
+        if any(v.get("copyOf") == name for v in data()["volumes"]):
+            return error(409, 32, "the volume has child volumes (snapshots)")
+        data()["volumes"].remove(volume)
+        return {}
+
+    @app.post("/api/v1/hosts")
+    async def create_host(request: Request):
+        if not authorised(request):
+            return error(403, 6, "invalid session key")
+        body = await request.json()
+        name = body.get("name") or ""
+        if not WSAPI_NAME.match(name):
+            return error(400, 10, "invalid host name")
+        if named("hosts", name):
+            return error(409, 16, "host exists")
+        iscsi = [i.lower() for i in body.get("iSCSINames") or []]
+        fc = [w.upper() for w in body.get("FCWWNs") or []]
+        for h in data()["hosts"]:
+            taken = {p["name"] for p in h["iSCSIPaths"]} | {p["wwn"] for p in h["FCPaths"]}
+            if taken & (set(iscsi) | set(fc)):
+                return error(409, 72, f"a path is already used by host {h['name']}")
+        host = {
+            "id": state.next_id(),
+            "name": name,
+            "iSCSIPaths": [{"name": i} for i in iscsi],
+            "FCPaths": [{"wwn": w} for w in fc],
+        }
+        data()["hosts"].append(host)
+        return JSONResponse(None, status_code=201)
+
+    @app.delete("/api/v1/hosts/{name}")
+    async def delete_host(name: str, request: Request):
+        if not authorised(request):
+            return error(403, 6, "invalid session key")
+        host = named("hosts", name)
+        if host is None:
+            return error(404, 17, f"host {name} does not exist")
+        if vluns(hostname=name):
+            return error(409, 39, "the host has exported volumes")
+        data()["hosts"].remove(host)
+        return {}
+
+    @app.post("/api/v1/vluns")
+    async def create_vlun(request: Request):
+        if not authorised(request):
+            return error(403, 6, "invalid session key")
+        body = await request.json()
+        volume, host = body.get("volumeName"), body.get("hostname")
+        if not named("volumes", volume or ""):
+            return error(404, 23, f"volume {volume} does not exist")
+        if not named("hosts", host or ""):
+            return error(404, 17, f"host {host} does not exist")
+        if vluns(volumeName=volume, hostname=host):
+            return error(409, 73, "the volume is already exported to the host")
+        lun = body.get("lun", 0)
+        if body.get("autoLun"):
+            used = {v["lun"] for v in vluns(hostname=host)}
+            while lun in used:
+                lun += 1
+        data()["vluns"].append({"lun": lun, "volumeName": volume, "hostname": host, "active": True})
+        return JSONResponse(
+            None, status_code=201, headers={"Location": f"/api/v1/vluns/{volume},{lun},{host}"}
+        )
+
+    @app.delete("/api/v1/vluns/{vlun}")
+    async def delete_vlun(vlun: str, request: Request):
+        if not authorised(request):
+            return error(403, 6, "invalid session key")
+        parts = vlun.split(",")
+        if len(parts) < 3:
+            return error(400, 10, "give volume,lun,host")
+        found = vluns(volumeName=parts[0], lun=int(parts[1]), hostname=parts[2])
+        if not found:
+            return error(404, 19, f"VLUN {vlun} does not exist")
+        data()["vluns"].remove(found[0])
+        return {}
 
     return app
 

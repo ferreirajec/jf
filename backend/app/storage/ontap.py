@@ -52,6 +52,12 @@ def _get(data: dict, path: str, default: Any = None) -> Any:
 class OntapDriver:
     platform = "netapp_ontap"
     vendor = "NetApp"
+    # Provisioning: volumes with an NFS export or an iSCSI LUN; resized up or down.
+    protocols = ("nfs", "iscsi", "none")
+    volume_name = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,199}$")
+    volume_name_hint = "start with a letter or _ and use letters, digits and _"
+    pool_term = "aggregate"
+    can_shrink = True
     job_poll_seconds = 1.0
     job_timeout_seconds = 600.0
 
