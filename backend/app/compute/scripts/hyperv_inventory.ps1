@@ -40,13 +40,46 @@ try {
         boot_time    = Iso $os.LastBootUpTime
     }
 
+    function Ipv4($Alias) {
+        @(Try-Get { Get-NetIPAddress -InterfaceAlias $Alias -AddressFamily IPv4 } |
+            ForEach-Object { $_.IPAddress } | Where-Object { $_ -and $_ -notlike '169.254.*' })
+    }
+
     $nics = @(Get-NetAdapter -Physical | ForEach-Object {
+        # A VLAN set in the NIC driver (a NIC used on its own, e.g. for iSCSI).
+        $tag = Try-Get { (Get-NetAdapterAdvancedProperty -Name $_.Name -RegistryKeyword VlanID).RegistryValue }
         [ordered]@{
             name        = $_.Name
             description = $_.InterfaceDescription
             mac         = $_.MacAddress
             speed_bps   = [int64]$_.Speed
             status      = [string]$_.Status
+            vlan_id     = $(if ($tag) { [string]($tag | Select-Object -First 1) })
+            ips         = @(Ipv4 $_.Name)
+        }
+    })
+
+    # The host's own adapters on the virtual switches (management, live migration, cluster,
+    # storage), with their VLAN and address.
+    $hostVnics = @(Try-Get { Get-VMNetworkAdapter -ManagementOS } | ForEach-Object {
+        $adapter = $_
+        $vlan = Try-Get { Get-VMNetworkAdapterVlan -ManagementOS -VMNetworkAdapterName $adapter.Name }
+        [ordered]@{
+            name      = $adapter.Name
+            switch    = $adapter.SwitchName
+            mac       = $adapter.MacAddress
+            vlan_mode = $(if ($vlan) { [string]$vlan.OperationMode })
+            vlan_id   = $(if ($vlan) { $vlan.AccessVlanId })
+            ips       = @(Ipv4 "vEthernet ($($adapter.Name))")
+        }
+    })
+
+    # iSCSI sessions: from which local address to which target portal.
+    $iscsi = @(Try-Get { Get-IscsiConnection } | ForEach-Object {
+        [ordered]@{
+            initiator = $_.InitiatorAddress
+            target    = $_.TargetAddress
+            port      = $_.TargetPortNumber
         }
     })
 
@@ -199,6 +232,8 @@ try {
     $result = [ordered]@{
         host     = $hostInfo
         nics     = $nics
+        host_vnics = $hostVnics
+        iscsi    = $iscsi
         teams    = $teams
         switches = $switches
         hbas     = $hbas

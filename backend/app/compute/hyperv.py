@@ -47,6 +47,7 @@ from app.compute.base import (
     NetworkInfo,
     VmDisk,
     VmInfo,
+    VmkernelInfo,
     VmNic,
     norm_mac,
     norm_naa,
@@ -321,24 +322,7 @@ def _host(reading: Reading, cluster: str | None, datacenter: str | None) -> Host
     name = h.get("name") or reading.address
     domain = _domain(h)
     fqdn = f"{name}.{domain}".lower() if domain else name
-    uplink_of: dict[str, str] = {}
-    teams = {t.get("description"): t.get("members") or [] for t in data.get("teams") or ()}
-    for switch in data.get("switches") or ():
-        for adapter in switch.get("adapters") or ():
-            for member in teams.get(adapter) or [adapter]:
-                uplink_of[member] = switch.get("name")
-    nics = []
-    for nic in data.get("nics") or ():
-        speed = nic.get("speed_bps")
-        nics.append(
-            HostNic(
-                name=nic.get("name"),
-                mac=norm_mac(nic.get("mac")),
-                speed_mbps=int(speed // 1_000_000) if speed else None,
-                link_up=nic.get("status") == "Up",
-                switch=uplink_of.get(nic.get("description")),
-            )
-        )
+    nics, vmkernels, hbas = _host_network(data)
     serial = (h.get("serial") or "").strip() or None
     up = h.get("boot_time") is not None
     return HostInfo(
@@ -364,8 +348,156 @@ def _host(reading: Reading, cluster: str | None, datacenter: str | None) -> Host
         management_ip=reading.address,
         vm_count=len(data.get("vms") or ()),
         nics=nics,
-        hbas=[_hba(p) for p in data.get("hbas") or ()],
+        hbas=hbas,
+        vmkernels=vmkernels,
     )
+
+
+# What a host adapter is for, from its name ("Management", "LiveMigration", "SMB1"...).
+_ROLE_NAMES = (
+    (re.compile(r"manag|mgmt", re.I), "management"),
+    (re.compile(r"live.?migr|\blm\b|migration", re.I), "live-migration"),
+    (re.compile(r"iscsi", re.I), "iscsi"),
+    (re.compile(r"smb|rdma|storage|s2d", re.I), "smb"),
+    (re.compile(r"cluster|heartbeat|\bcsv\b", re.I), "cluster"),
+    (re.compile(r"backup", re.I), "backup"),
+)
+
+
+def _roles_of(name: str | None) -> list[str]:
+    return [role for pattern, role in _ROLE_NAMES if pattern.search(name or "")]
+
+
+def _ips(value) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    return [ip for ip in value or () if ip]
+
+
+def _host_network(data: dict) -> tuple[list[HostNic], list[VmkernelInfo], list[HostHba]]:
+    """The physical NICs (with the VLANs and roles of what goes out through them), the
+    host's own adapters (vNICs on the virtual switches, and physical NICs with an address
+    of their own) and the storage adapters, with the iSCSI sessions."""
+    by_description = {n.get("description"): n.get("name") for n in data.get("nics") or ()}
+    teams = {t.get("description"): t.get("members") or [] for t in data.get("teams") or ()}
+    members: dict[str, list[str]] = {}  # virtual switch -> physical NIC names
+    uplink_of: dict[str, str] = {}
+    for switch in data.get("switches") or ():
+        for adapter in switch.get("adapters") or ():
+            for member in teams.get(adapter) or [adapter]:
+                uplink_of[member] = switch.get("name")
+                if member in by_description:
+                    members.setdefault(switch.get("name"), []).append(by_description[member])
+
+    initiators: dict[str, list[str]] = {}  # local address -> "target:port"
+    for c in data.get("iscsi") or ():
+        if c.get("initiator") and c.get("target"):
+            target = f"{c['target']}:{c.get('port') or 3260}"
+            initiators.setdefault(c["initiator"], [])
+            if target not in initiators[c["initiator"]]:
+                initiators[c["initiator"]].append(target)
+
+    # What each virtual switch carries: the VLANs of the VMs' adapters and of the host's.
+    carried: dict[str, dict[str, set]] = {}
+
+    def carry(switch: str | None, vlan: str | None, role: str | None, label: str | None):
+        if not switch:
+            return
+        c = carried.setdefault(switch, {"vlans": set(), "roles": set(), "groups": set()})
+        if vlan:
+            c["vlans"].add(vlan)
+        if role:
+            c["roles"].add(role)
+        if label:
+            c["groups"].add(label)
+
+    for vm in data.get("vms") or ():
+        for a in vm.get("adapters") or ():
+            if a.get("switch"):
+                tagged = a.get("vlan_mode") == "Access" and a.get("vlan_id")
+                carry(
+                    a["switch"],
+                    str(a["vlan_id"]) if tagged else None,
+                    "vm",
+                    _network_name(a["switch"], a),
+                )
+
+    vmkernels: list[VmkernelInfo] = []
+    bound: set[str] = set()  # host adapters that carry an iSCSI session
+    for v in data.get("host_vnics") or ():
+        ips = _ips(v.get("ips"))
+        vlan = str(v["vlan_id"]) if v.get("vlan_mode") == "Access" and v.get("vlan_id") else None
+        roles = _roles_of(v.get("name"))
+        name = f"vEthernet ({v.get('name')})"
+        if any(ip in initiators for ip in ips):
+            roles = sorted(set(roles) | {"iscsi"})
+            bound.add(name)
+        for role in roles or [None]:
+            carry(v.get("switch"), vlan, role, f"{v.get('name')} (host)")
+        vmkernels.append(
+            VmkernelInfo(
+                name=name,
+                ip=ips[0] if ips else None,
+                portgroup=v.get("name"),
+                vlan=vlan,
+                switch=v.get("switch"),
+                services=roles,
+                uplinks=sorted(members.get(v.get("switch"), [])),
+            )
+        )
+
+    nics = []
+    for nic in data.get("nics") or ():
+        speed = nic.get("speed_bps")
+        switch = uplink_of.get(nic.get("description"))
+        c = carried.get(switch or "", {})
+        vlans = set(c.get("vlans", ()))
+        roles = set(c.get("roles", ()))
+        ips = _ips(nic.get("ips"))
+        tag = nic.get("vlan_id")
+        if not switch and ips:
+            # A NIC used on its own: its address is the host's, its VLAN the driver's.
+            if tag and tag != "0":
+                vlans.add(tag)
+            roles |= set(_roles_of(nic.get("name")))
+            if any(ip in initiators for ip in ips):
+                roles.add("iscsi")
+                bound.add(nic.get("name"))
+            vmkernels.append(
+                VmkernelInfo(
+                    name=nic.get("name"),
+                    ip=ips[0],
+                    vlan=tag if tag and tag != "0" else None,
+                    services=sorted(roles),
+                    uplinks=[nic.get("name")],
+                )
+            )
+        nics.append(
+            HostNic(
+                name=nic.get("name"),
+                mac=norm_mac(nic.get("mac")),
+                speed_mbps=int(speed // 1_000_000) if speed else None,
+                link_up=nic.get("status") == "Up",
+                switch=switch,
+                portgroups=sorted(c.get("groups", ())),
+                vlans=sorted(
+                    vlans, key=lambda v: (not v.isdigit(), int(v) if v.isdigit() else 0, v)
+                ),
+                roles=sorted(roles),
+            )
+        )
+
+    hbas = [_hba(p) for p in data.get("hbas") or ()]
+    targets = sorted({t for ts in initiators.values() for t in ts})
+    for hba in hbas:
+        if hba.kind == "iscsi":
+            hba.targets = targets
+            hba.bound_nics = sorted(bound)
+    if targets and not any(h.kind == "iscsi" for h in hbas):
+        hbas.append(
+            HostHba(name="iSCSI Initiator", kind="iscsi", targets=targets, bound_nics=sorted(bound))
+        )
+    return nics, vmkernels, hbas
 
 
 def _hba(port: dict) -> HostHba:

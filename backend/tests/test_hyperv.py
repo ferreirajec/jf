@@ -133,11 +133,60 @@ async def test_hyperv_cluster_discovery(client, admin_headers, winrm_server):
         ("SLOT 1 Port 2", "f4:e9:d4:a1:b2:02", 25000, "vSwitch-Prod"),
         ("Embedded NIC 1", "f4:e9:d4:a1:b2:10", 1000, None),
     ]
-    # On HV02 the switch is bound to an LBFO team: its members are the uplinks.
+    # The VLANs and roles of what goes out through the switch's uplinks: the VMs' adapters
+    # and the host's own (management, live migration).
+    nic = hv01["nics"][0]
+    assert (nic["vlans"], nic["roles"]) == (
+        ["10", "20", "120", "130"],  # 130: sql01, off, but still configured on the switch
+        ["live-migration", "management", "vm"],
+    )
+    assert "Management (host)" in nic["portgroups"]
+    assert [
+        (v["name"], v["ip"], v["vlan"], v["services"], v["uplinks"]) for v in hv01["vmkernels"]
+    ] == [
+        (
+            "vEthernet (Management)",
+            "10.10.0.21",
+            "10",
+            ["management"],
+            ["SLOT 1 Port 1", "SLOT 1 Port 2"],
+        ),
+        (
+            "vEthernet (LiveMigration)",
+            "10.10.20.21",
+            "20",
+            ["live-migration"],
+            ["SLOT 1 Port 1", "SLOT 1 Port 2"],
+        ),
+    ]
+    # On HV02 the switch is bound to an LBFO team: its members are the uplinks. A third NIC
+    # is used on its own for iSCSI, with the VLAN set in its driver.
     assert [(n["switch"], n["link_up"]) for n in hv02["nics"]] == [
         ("vSwitch-Prod", True),
         ("vSwitch-Prod", False),
+        (None, True),
     ]
+    iscsi_nic = hv02["nics"][2]
+    assert (iscsi_nic["name"], iscsi_nic["vlans"], iscsi_nic["roles"]) == (
+        "SLOT 2 Port 1",
+        ["30"],
+        ["iscsi"],
+    )
+    assert hv02["vmkernels"][-1] == {
+        "name": "SLOT 2 Port 1",
+        "ip": "10.0.2.22",
+        "portgroup": None,
+        "vlan": "30",
+        "switch": None,
+        "mtu": None,
+        "services": ["iscsi"],
+        "uplinks": ["SLOT 2 Port 1"],
+    }
+    iscsi = hv02["hbas"][1]
+    assert (iscsi["targets"], iscsi["bound_nics"]) == (
+        ["10.0.2.11:3260", "10.0.2.12:3260"],
+        ["SLOT 2 Port 1"],
+    )
     assert [(a["kind"], a["wwpn"]) for a in hv01["hbas"]] == [
         ("fc", "21:00:f4:e9:d4:a1:b2:01"),
         ("fc", "21:00:f4:e9:d4:a1:b2:02"),

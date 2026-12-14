@@ -60,14 +60,35 @@ def pwsh() -> str | None:
 # --- the inventory of each host ----------------------------------------------------------
 
 
-def _nic(name: str, description: str, mac: str, gbps: int, status: str = "Up") -> dict:
+def _nic(
+    name: str, description: str, mac: str, gbps: int, status: str = "Up", vlan: str = ""
+) -> dict:
     return {
         "Name": name,
         "InterfaceDescription": description,
         "MacAddress": mac,
         "Speed": gbps * 1_000_000_000,
         "Status": status,
+        "_vlan": vlan,  # the VlanID advanced property of the driver
     }
+
+
+def _vnic(name: str, switch: str, mac: str, vlan: int = 0) -> dict:
+    """A host (management OS) adapter on a virtual switch."""
+    return {
+        "Name": name,
+        "SwitchName": switch,
+        "MacAddress": mac,
+        "_vlan": {
+            "OperationMode": "Access" if vlan else "Untagged",
+            "AccessVlanId": vlan,
+            "AllowedVlanIdListString": "",
+        },
+    }
+
+
+def _ip(alias: str, address: str) -> dict:
+    return {"InterfaceAlias": alias, "IPAddress": address}
 
 
 def _kvp(vm_id: str, os_name: str, fqdn: str) -> dict:
@@ -233,6 +254,15 @@ HOSTS: dict[str, dict] = {
             _nic("SLOT 1 Port 2", "Broadcom NetXtreme E-Series #2", "F4-E9-D4-A1-B2-02", 25),
             _nic("Embedded NIC 1", "Broadcom 5720 #1", "F4-E9-D4-A1-B2-10", 1),
         ],
+        "host_vnics": [
+            _vnic("Management", "vSwitch-Prod", "00155D0A1001", 10),
+            _vnic("LiveMigration", "vSwitch-Prod", "00155D0A1002", 20),
+        ],
+        "ips": [
+            _ip("vEthernet (Management)", "10.10.0.21"),
+            _ip("vEthernet (LiveMigration)", "10.10.20.21"),
+            _ip("vEthernet (LiveMigration)", "169.254.10.1"),  # APIPA: left out
+        ],
         "teams": [],
         "switches": [
             {
@@ -333,6 +363,25 @@ HOSTS: dict[str, dict] = {
                 25,
                 "Disconnected",
             ),
+            # Used on its own for iSCSI, tagged in the driver.
+            _nic("SLOT 2 Port 1", "Intel(R) Ethernet E810 #1", "F4-E9-D4-A1-B3-21", 25, vlan="30"),
+        ],
+        "host_vnics": [_vnic("Management", "vSwitch-Prod", "00155D0A2001", 10)],
+        "ips": [
+            _ip("vEthernet (Management)", "10.10.0.22"),
+            _ip("SLOT 2 Port 1", "10.0.2.22"),
+        ],
+        "iscsi": [
+            {
+                "InitiatorAddress": "10.0.2.22",
+                "TargetAddress": "10.0.2.11",
+                "TargetPortNumber": 3260,
+            },
+            {
+                "InitiatorAddress": "10.0.2.22",
+                "TargetAddress": "10.0.2.12",
+                "TargetPortNumber": 3260,
+            },
         ],
         "virtual_nics": [
             {
@@ -502,8 +551,21 @@ function Get-Partition { param($DiskNumber)
     ($D.disks | Where-Object Number -eq $DiskNumber)._partitions }
 function Get-Volume { $D.volumes }
 function Get-VMSwitch { $D.switches }
-function Get-VMNetworkAdapter { param($VM) $VM._adapters }
-function Get-VMNetworkAdapterVlan { param($VMNetworkAdapter) $VMNetworkAdapter._vlan }
+function Get-VMNetworkAdapter { param($VM, [switch]$ManagementOS)
+    if ($ManagementOS) { return $D.host_vnics }
+    $VM._adapters }
+function Get-VMNetworkAdapterVlan {
+    param($VMNetworkAdapter, [switch]$ManagementOS, $VMNetworkAdapterName)
+    if ($ManagementOS) {
+        return ($D.host_vnics | Where-Object Name -eq $VMNetworkAdapterName)._vlan }
+    $VMNetworkAdapter._vlan }
+function Get-NetAdapterAdvancedProperty { param($Name, $RegistryKeyword)
+    $nic = $D.nics | Where-Object Name -eq $Name
+    if (-not $nic._vlan) { throw "No matching keyword value found. Keyword = $RegistryKeyword" }
+    [pscustomobject]@{ RegistryKeyword = 'VlanID'; RegistryValue = @($nic._vlan) } }
+function Get-NetIPAddress { param($InterfaceAlias, $AddressFamily)
+    @($D.ips | Where-Object InterfaceAlias -eq $InterfaceAlias) }
+function Get-IscsiConnection { $D.iscsi }
 function Get-VMHardDiskDrive { param($VM) $VM._disks }
 function Get-VHD { param($Path)
     $hit = $D.vhds | Where-Object Path -eq $Path
