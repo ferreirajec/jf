@@ -119,6 +119,7 @@ async def _network(db: AsyncSession, hosts: list[ComputeHost], devices: _Devices
     macs = _MacTable(list(await db.scalars(select(MacEntry))), rows, devices)
 
     out = []
+    taken: set[tuple] = set()  # (host, switch, port) given to a NIC through the MAC table
     for host in hosts:
         names = {short_name(host.name)}
         for nic in host.nics or ():
@@ -160,7 +161,13 @@ async def _network(db: AsyncSession, hosts: list[ComputeHost], devices: _Devices
                     conn.via.append(f"switch-{seen.protocol}")
             if not conn.via and nic.get("link_up") is not False:
                 found = macs.find(nic.get("mac"))
-                if found is not None:
+                # Bonded NICs share one MAC: a port-channel holds them all; a single port
+                # (active-backup) only the first of them.
+                if found is not None and (
+                    (normalize_port(found.port) or "").startswith("port-channel")
+                    or (host.id, found.device_id, found.port) not in taken
+                ):
+                    taken.add((host.id, found.device_id, found.port))
                     conn.target_device_id = found.device_id
                     switch = devices.by_id.get(found.device_id)
                     conn.target_name = switch.hostname if switch else None

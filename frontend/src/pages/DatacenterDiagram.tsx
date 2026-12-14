@@ -557,6 +557,10 @@ const ROLE_STYLE: Record<string, string> = {
   nfs: "bg-teal-100 text-teal-800",
   management: "bg-slate-200 text-slate-700",
   vmotion: "bg-amber-100 text-amber-800",
+  "live-migration": "bg-amber-100 text-amber-800",
+  smb: "bg-cyan-100 text-cyan-800",
+  storage: "bg-cyan-100 text-cyan-800",
+  cluster: "bg-indigo-100 text-indigo-800",
   vsan: "bg-violet-100 text-violet-800",
   vm: "bg-emerald-100 text-emerald-800",
 };
@@ -645,11 +649,11 @@ function Ports({ node }: { node: DcNode }) {
 function Vmkernels({ node }: { node: DcNode }) {
   return (
     <>
-      <h3 className="pt-2 font-medium">VMkernel ports</h3>
-      <table className="w-full text-xs" aria-label="VMkernel ports">
+      <h3 className="pt-2 font-medium">Host interfaces</h3>
+      <table className="w-full text-xs" aria-label="Host interfaces">
         <thead className="text-left text-slate-500">
           <tr>
-            <th className="font-medium">vmk</th>
+            <th className="font-medium">Interface</th>
             <th className="font-medium">IP / VLAN</th>
             <th className="font-medium">Services · uplinks</th>
           </tr>

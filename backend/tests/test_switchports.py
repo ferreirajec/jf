@@ -336,3 +336,50 @@ async def test_vlan_checks_and_mac_fallback(client, admin_headers):
         changes = await evaluate_alerts(db)
         await db.commit()
     assert [a.title for a in changes.resolved] == [vlan_alerts[0]]
+
+
+async def test_mac_fallback_with_bonded_nics(client, admin_headers):
+    """Bonded NICs share the bond's MAC: on a port-channel the switch learns it there (both
+    NICs are on it); on a single port (active-backup) only one NIC can be."""
+    sw = (
+        await _device(
+            client, admin_headers, hostname="leaf-x", management_ip="10.1.0.5", device_type="switch"
+        )
+    )["id"]
+    manager = await _device(
+        client,
+        admin_headers,
+        hostname="vme01",
+        management_ip="10.1.5.6",
+        device_type="hypervisor",
+        api_platform="hpe_morpheus",
+    )
+    hosts = [
+        HostInfo(
+            name=name,
+            nics=[
+                HostNic(name="ens1f0", mac=mac, link_up=True, switch="bond0"),
+                HostNic(name="ens1f1", mac=mac, link_up=True, switch="bond0"),
+            ],
+        )
+        for name, mac in (("lacp01", "b4:7a:f1:00:31:01"), ("ab01", "b4:7a:f1:00:32:01"))
+    ]
+    async with SessionLocal() as db:
+        await store_compute(db, await db.get(Device, manager["id"]), ComputeInventory(hosts=hosts))
+        db.add_all(
+            [
+                MacEntry(device_id=sw, mac="b4:7a:f1:00:31:01", port="Po10", vlan=10),
+                MacEntry(device_id=sw, mac="b4:7a:f1:00:32:01", port="Eth1/20", vlan=10),
+            ]
+        )
+        await db.commit()
+    rows = (
+        await client.get("/api/v1/compute/connections?kind=network", headers=admin_headers)
+    ).json()
+    got = {(r["source"], r["source_port"]): (r["target_port"], r["status"]) for r in rows}
+    assert got == {
+        ("lacp01", "ens1f0"): ("Po10", "matched"),
+        ("lacp01", "ens1f1"): ("Po10", "matched"),
+        ("ab01", "ens1f0"): ("Eth1/20", "matched"),
+        ("ab01", "ens1f1"): (None, "unmatched"),
+    }

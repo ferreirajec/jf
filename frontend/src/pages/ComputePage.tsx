@@ -273,8 +273,10 @@ function HostDetail({ host, links }: { host: ComputeHost; links: ComputeConnecti
         </table>
         {!!host.vmkernels?.length && (
           <>
-            <h3 className="mb-1 mt-3 text-xs font-semibold uppercase text-slate-500">VMkernel ports</h3>
-            <table className="w-full text-xs" aria-label={`VMkernel ports of ${host.name}`}>
+            <h3 className="mb-1 mt-3 text-xs font-semibold uppercase text-slate-500">
+              Host interfaces (VMkernel / vNIC)
+            </h3>
+            <table className="w-full text-xs" aria-label={`Host interfaces of ${host.name}`}>
               <tbody>
                 {host.vmkernels.map((v) => (
                   <tr key={v.name} className="border-t">

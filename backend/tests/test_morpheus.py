@@ -80,9 +80,18 @@ async def test_morpheus_discovery(client, admin_headers, morpheus_sim):
     )
     assert (hvm01["cpu_sockets"], hvm01["cpu_cores"], hvm01["memory_bytes"]) == (2, 64, 512 * GiB)
     assert hvm01["management_ip"] == "10.20.0.21" and hvm01["vm_count"] == 2
-    assert [(n["name"], n["mac"]) for n in hvm01["nics"]] == [
-        ("ens1f0", "b4:7a:f1:00:21:01"),
-        ("ens1f1", "b4:7a:f1:00:21:02"),
+    # The physical NICs only (bond0 and bond0.10 are built on them), with what goes out
+    # through each: the VMs' networks and the management VLAN on the bond, iSCSI on ens2f0.
+    assert [(n["name"], n["mac"], n["switch"], n["vlans"], n["roles"]) for n in hvm01["nics"]] == [
+        ("ens1f0", "b4:7a:f1:00:21:01", "bond0", ["10", "120"], ["management", "vm"]),
+        ("ens1f1", "b4:7a:f1:00:21:01", "bond0", ["10", "120"], ["management", "vm"]),
+        ("ens2f0", "b4:7a:f1:00:21:10", None, ["30"], ["iscsi"]),
+    ]
+    assert [
+        (v["name"], v["ip"], v["vlan"], v["services"], v["uplinks"]) for v in hvm01["vmkernels"]
+    ] == [
+        ("bond0.10", "10.20.0.21", "10", ["management"], ["ens1f0", "ens1f1"]),
+        ("ens2f0", "10.0.2.21", "30", ["iscsi"], ["ens2f0"]),
     ]
     lab = hosts["kvm-lab.lab.local"]
     assert (lab["cluster"], lab["connection_state"], lab["power_state"]) == (None, "failed", "off")

@@ -36,7 +36,35 @@ GiB = 1024**3
 ZONE = {"id": 1, "name": "DC-Lisboa"}
 
 
-def _host(id_, name, ip, macs, status="provisioned", power="on"):
+def _iface(id_, name, mac, ip=None, net=None, code="ethernet", primary=False):
+    """A host interface: a NIC, a bond, a bridge or a VLAN sub-interface (bond0.10)."""
+    return {
+        "id": id_,
+        "name": name,
+        "macAddress": mac,
+        "ipAddress": ip,
+        "network": {"id": net, "name": NET_NAMES[net]} if net else None,
+        "type": {"code": code, "name": code.title()},
+        "active": True,
+        "primaryInterface": primary,
+    }
+
+
+def _hvm_ifaces(n: int) -> list[dict]:
+    """An HVM host: two 25G ports in bond0 (VMs and, on bond0.10, management), and a
+    third port used on its own for iSCSI, on the iSCSI-A network (VLAN 30)."""
+    base = 900 + n * 10
+    mac = f"B4:7A:F1:00:2{n}"
+    return [
+        _iface(base, "ens1f0", f"{mac}:01"),
+        _iface(base + 1, "ens1f1", f"{mac}:01"),  # bonded: the bond's MAC
+        _iface(base + 2, "bond0", f"{mac}:01", code="bond"),
+        _iface(base + 3, "bond0.10", f"{mac}:01", f"10.20.0.2{n}", 13, "vlan", True),
+        _iface(base + 4, "ens2f0", f"{mac}:10", f"10.0.2.2{n}", 14),
+    ]
+
+
+def _host(id_, name, ip, macs, status="provisioned", power="on", ifaces=None):
     return {
         "id": id_,
         "uuid": f"5c3f2a10-0000-4000-8000-0000000000{id_:02d}",
@@ -61,7 +89,8 @@ def _host(id_, name, ip, macs, status="provisioned", power="on"):
         "maxMemory": 512 * GiB,
         "maxStorage": 960 * GiB,
         "parentServer": None,
-        "interfaces": [
+        "interfaces": ifaces
+        or [
             {
                 "id": 900 + i,
                 "name": n,
@@ -124,7 +153,7 @@ def _vm(
     }
 
 
-NET_NAMES = {11: "VLAN120-Prod", 12: "VLAN130-DB", 13: "Mgmt"}
+NET_NAMES = {11: "VLAN120-Prod", 12: "VLAN130-DB", 13: "Mgmt", 14: "iSCSI-A"}
 
 
 @dataclass
@@ -149,13 +178,15 @@ class State:
                 1,
                 "hvm01",
                 "10.20.0.21",
-                [("ens1f0", "B4:7A:F1:00:21:01"), ("ens1f1", "B4:7A:F1:00:21:02")],
+                [],
+                ifaces=_hvm_ifaces(1),
             ),
             _host(
                 2,
                 "hvm02",
                 "10.20.0.22",
-                [("ens1f0", "B4:7A:F1:00:22:01"), ("ens1f1", "B4:7A:F1:00:22:02")],
+                [],
+                ifaces=_hvm_ifaces(2),
             ),
             _host(
                 3,
@@ -264,6 +295,7 @@ class State:
                 "name": "VLAN120-Prod",
                 "displayName": None,
                 "vlanId": 120,
+                "bridgeInterface": "bond0",
                 "type": {"id": 1, "name": "VLAN", "code": "mvm-vlan"},
                 "zone": ZONE,
                 "cidr": "10.120.0.0/24",
@@ -272,6 +304,7 @@ class State:
                 "id": 12,
                 "name": "VLAN130-DB",
                 "vlanId": 130,
+                "bridgeInterface": "bond0",
                 "type": {"id": 1, "name": "VLAN", "code": "mvm-vlan"},
                 "zone": ZONE,
             },
@@ -280,6 +313,14 @@ class State:
                 "name": "Mgmt",
                 "vlanId": None,
                 "type": {"id": 2, "name": "Bridge", "code": "mvm-bridge"},
+                "zone": ZONE,
+            },
+            {
+                "id": 14,
+                "name": "iSCSI-A",
+                "vlanId": 30,
+                "bridgeInterface": "ens2f0",
+                "type": {"id": 1, "name": "VLAN", "code": "mvm-vlan"},
                 "zone": ZONE,
             },
         ]

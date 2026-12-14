@@ -973,7 +973,7 @@ nos hosts.
 | O quê | Dados |
 |---|---|
 | Cluster | nome, domínio, nós, CPU e memória totais |
-| Hosts | fabricante, modelo, número de série, UUID, CPU (sockets, cores, threads), memória, versão do Windows, NICs físicas (MAC, velocidade, link e o vSwitch que servem, também através de equipas LBFO), HBAs (FC com WWPN/WWNN, iSCSI com IQN) |
+| Hosts | fabricante, modelo, número de série, UUID, CPU (sockets, cores, threads), memória, versão do Windows, NICs físicas (MAC, velocidade, link e o vSwitch que servem, também através de equipas LBFO ou SET), com as VLANs e funções do que sai por cada uma (VMs, gestão, live migration, cluster, SMB, iSCSI); adaptadores do próprio host (vNICs `-ManagementOS` com VLAN e IP, e NICs com IP próprio e VLAN definida no driver); HBAs (FC com WWPN/WWNN, iSCSI com IQN, alvos e NICs usadas pelas sessões iSCSI) |
 | VMs | estado, host, se é *clustered*, geração e versão, vCPU, memória (atribuída ou de arranque), SO e FQDN do guest (pelos integration services), IPs, placas de rede (MAC, vSwitch, VLAN de acesso ou trunk), discos (VHDX dinâmico/fixo/diferencial, tamanho, espaço usado, onde está, discos pass-through) |
 | Datastores | Cluster Shared Volumes (CSV), volumes locais e de SAN de cada host, shares SMB onde há VMs; o id `naa.…` do LUN por baixo de cada CSV ou volume de SAN |
 | Redes | vSwitches (external, internal, private) e uma rede por vSwitch e VLAN que as VMs usam |
@@ -982,7 +982,19 @@ As ligações (separador **Connections**) funcionam como no vCenter: HBA FC → 
 CSV → LUN ONTAP pelo `naa.600a0980…`, host → servidor físico pelo número de série. O Windows não
 envia nem guarda LLDP/CDP por omissão, por isso a NIC → porta do switch só aparece pelo lado do
 switch, quando a placa de rede envia LLDP (muitas placas fazem-no no firmware) e o MAC aparece na
-tabela de vizinhos.
+tabela de vizinhos, ou pela tabela de MACs dos switches (ver
+[Portas dos switches](#portas-dos-switches-vlans-e-tabela-de-macs)).
+
+**VLANs e iSCSI.** A verificação de VLANs host ↔ switch e as ligações iSCSI ao storage usam estes
+dados.
+- O script lê também:
+  - `Get-VMNetworkAdapter -ManagementOS` e `Get-VMNetworkAdapterVlan`: os vNICs do host;
+  - `Get-NetIPAddress`;
+  - `Get-NetAdapterAdvancedProperty -RegistryKeyword VlanID`: a VLAN no driver de uma NIC usada
+    sozinha;
+  - `Get-IscsiConnection`: o endereço local e o alvo de cada sessão iSCSI.
+- A função de cada vNIC vem do nome (`Management`, `LiveMigration`, `Cluster`, `SMB`, `iSCSI`…). Um
+  adaptador por onde passa uma sessão iSCSI fica sempre com a função `iscsi`.
 
 Para experimentar sem Hyper-V, há um simulador WinRM (HTTPS e NTLM) que corre o script verdadeiro
 no PowerShell 7 (`pwsh`) com cmdlets de Hyper-V simulados:
@@ -1014,14 +1026,28 @@ por HTTPS, só com pedidos GET depois do login.
 | O quê | Dados |
 |---|---|
 | Clusters | clusters HVM (`mvm-cluster`) e KVM, os hosts e a memória total; clusters de Kubernetes ou Docker no mesmo gestor ficam de fora |
-| Hosts | nome, cloud, cluster, CPU (sockets e cores), memória, sistema operativo, estado, IP de gestão, interfaces com MAC |
+| Hosts | nome, cloud, cluster, CPU (sockets e cores), memória, sistema operativo, estado, IP de gestão, NICs físicas com MAC, bond, VLANs e funções do que sai por cada uma; endereços do próprio host (por exemplo `bond0.10` de gestão ou uma NIC de iSCSI) |
 | VMs | estado, host, cluster, sistema operativo, hostname, IPs, vCPU, memória, discos (tamanho e datastore), placas de rede (MAC e rede), agente do Morpheus |
 | Datastores | dos clusters: tipo (GFS2, NFS…), capacidade e espaço livre, hosts |
 | Redes | nome, tipo e VLAN |
 
-A API do Morpheus não dá números de série nem HBAs. Por isso as ligações vêm do lado dos switches
-(o MAC das interfaces dos hosts na tabela de vizinhos LLDP/CDP), e o host só é ligado a um
-servidor físico se tiver o mesmo nome.
+A API do Morpheus não dá números de série nem HBAs. Por isso:
+- as ligações vêm do lado dos switches: o MAC das interfaces dos hosts na tabela de vizinhos
+  LLDP/CDP ou na tabela de MACs;
+- o host só é ligado a um servidor físico se tiver o mesmo nome.
+
+**VLANs de cada NIC.** As interfaces de um host incluem as NICs físicas e o que o Linux constrói
+por cima delas: bonds, bridges e sub-interfaces de VLAN como `bond0.10`.
+- **Membros de um bond:** a API não os indica. São as NICs com o MAC do bond (o Linux dá o MAC do
+  bond a todos os membros) ou, se não houver, as NICs sem endereço próprio.
+- **VLANs que saem por cada NIC:**
+  - as das redes das VMs do host, pela `bridgeInterface` da rede; se a rede não a indicar, pelo
+    único bond do host;
+  - as dos endereços do próprio host (pelo nome `X.N` ou pela VLAN da rede).
+- **Funções:** vêm do nome da rede ou da interface (gestão, iSCSI, storage…). O endereço de gestão
+  do host é sempre `management`.
+- **iSCSI:** a API não dá as sessões iSCSI. A NIC de iSCSI aparece pela função, mas não há ligação
+  aos alvos.
 
 Para experimentar sem Morpheus, há um simulador da API (as respostas seguem o SDK Go e a CLI
 oficiais da Morpheus, com listas paginadas):
