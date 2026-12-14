@@ -232,7 +232,7 @@ async def test_wsapi_create_grow_delete(client, users, wsapi_sim, queued_jobs, n
         "new host dcm-vv-app01 (10:00:00:90:fa:aa:bb:01)"
     )
     assert (
-        "Pre-checks passed. the system: 38% used, 50.0 TiB free (thin provisioned)"
+        "Pre-checks passed. the system: 32% used, 50.0 TiB free (thin provisioned)"
         in (target["log"])
     )
     assert wsapi_sim.state.writes == [
@@ -305,3 +305,25 @@ async def test_wsapi_existing_hosts_and_refusals(
     )
     assert not wsapi_sim.state.writes
     assert any(v["volumeName"] == "vv-sql01" for v in wsapi_sim.state.data["vluns"])
+
+
+async def test_wsapi_room_is_what_the_page_shows(
+    client, users, wsapi_sim, queued_jobs, no_approval
+):
+    """CPGs share the system's free space: the job checks the system's usage as the CPGs'
+    use over that use and the free space, the same figure the Storage page shows."""
+    h = users["stor"]
+    device_id = await _hpe(client, users["admin"], wsapi_sim, "hpe_alletra", "alletra-mp01")
+    s = await _system(client, h, device_id)
+    shown = 100 * s["used_bytes"] / s["size_bytes"]
+    assert round(shown, 1) == 31.5  # 23 TiB used by the CPGs, 50 TiB free
+
+    # 2 TiB free: 23 / 25 = 92 %, past the limit; nothing is written.
+    wsapi_sim.state.data["capacity"]["allCapacity"]["freeMiB"] = 2 * 1024 * 1024
+    wsapi_sim.state.requests.clear()
+    job = await _job(client, h, device_id, **{**WSAPI, "name": "vv-full", "size_gib": 10})
+    assert await _run(job["id"]) == "failed"
+    target = await _target(client, h, job["id"])
+    assert target["message"] == "the system is 92% full (limit 90%)"
+    assert target["step"] == "pre-checks"
+    assert not wsapi_sim.state.writes

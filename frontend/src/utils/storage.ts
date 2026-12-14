@@ -96,6 +96,8 @@ export interface StorageRules {
   separateLun: boolean;
   /** Thin volumes take space only as data is written. */
   thin: boolean;
+  /** The pools draw on the system's free space: the usage limit applies to the whole system. */
+  sharedFreeSpace: boolean;
   /** What happens to the hosts' access objects. */
   accessHint: string;
 }
@@ -108,6 +110,7 @@ const ONTAP_RULES: StorageRules = {
   canShrink: true,
   separateLun: true,
   thin: false,
+  sharedFreeSpace: false,
   accessHint: "The hosts that see the LUN; an igroup is created for them",
 };
 
@@ -121,6 +124,7 @@ export const STORAGE_RULES: Record<string, StorageRules> = {
     canShrink: false,
     separateLun: false,
     thin: true,
+    sharedFreeSpace: false,
     accessHint: "The hosts that see the volume; an initiator group <volume>-ig is created for them",
   },
   hpe_alletra: {
@@ -131,6 +135,7 @@ export const STORAGE_RULES: Record<string, StorageRules> = {
     canShrink: false,
     separateLun: false,
     thin: true,
+    sharedFreeSpace: true,
     accessHint:
       "The hosts that see the volume: exported to the hosts the array knows them by; the others go in a new host dcm-<volume>",
   },

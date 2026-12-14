@@ -55,10 +55,13 @@ export function StorageJobForm({ system, mode, maxUsage, onClose }: Props) {
   const size = Number(sizeGib);
   const nameError = mode.kind === "create" && name ? volumeNameError(name, system.api_platform) : null;
   const chosenPool = system.pools.find((p) => p.name === pool);
-  // Thin volumes take no space now: the limit applies to the pool as it is.
+  // Thin volumes take no space now: the limit applies to the pool as it is. CPGs share the
+  // system's free space: there the limit applies to the system, as the job checks it.
+  const usageOf = rules.sharedFreeSpace ? system : chosenPool;
+  const usageName = rules.sharedFreeSpace ? "the system" : pool;
   const poolAfter =
-    mode.kind === "create" && chosenPool && size > 0
-      ? usagePercent((chosenPool.used_bytes ?? 0) + (rules.thin ? 0 : size * GIB), chosenPool.size_bytes)
+    mode.kind === "create" && chosenPool && usageOf && size > 0
+      ? usagePercent((usageOf.used_bytes ?? 0) + (rules.thin ? 0 : size * GIB), usageOf.size_bytes)
       : null;
   const currentGib = volume?.size_bytes ? volume.size_bytes / GIB : 0;
   const shrinkRefused = mode.kind === "resize" && !rules.canShrink && size > 0 && size < currentGib;
@@ -151,8 +154,8 @@ export function StorageJobForm({ system, mode, maxUsage, onClose }: Props) {
                 poolAfter == null
                   ? undefined
                   : rules.thin
-                    ? `thin: ${pool} is ${poolAfter}% used now (limit ${maxUsage}%)`
-                    : `${pool} would be ${poolAfter}% used (limit ${maxUsage}%)`
+                    ? `thin: ${usageName} is ${poolAfter}% used now (limit ${maxUsage}%)`
+                    : `${usageName} would be ${poolAfter}% used (limit ${maxUsage}%)`
               }
             >
               <input
