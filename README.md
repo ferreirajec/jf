@@ -54,6 +54,9 @@ Depois abra:
 
 Sem `make` (Windows): use os comandos `docker compose ...` equivalentes no `Makefile`.
 
+Num servidor Ubuntu, com acesso pelo browser a partir de outra máquina e os simuladores HPE para
+experimentar o storage: [docs/ubuntu-server.md](docs/ubuntu-server.md).
+
 ### 3. Desenvolvimento local, sem Docker
 
 Requer Python 3.11+ e Node 22.
