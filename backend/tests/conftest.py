@@ -318,3 +318,39 @@ def simplivity_sim(simplivity_server):
     simplivity_server.state.reset()
     yield simplivity_server
     simplivity_server.state.reset()
+
+
+# --- HPE storage simulators (NimbleOS REST, WSAPI) ----------------------------------------
+
+
+@pytest.fixture(scope="session")
+def nimble_server():
+    from tests import hpesim
+
+    # Two rows per page, so every listing goes through the pages.
+    running = hpesim.start("nimble", page_size=2)
+    yield running
+    running.stop()
+
+
+@pytest.fixture
+def nimble_sim(nimble_server):
+    nimble_server.state.reset()
+    yield nimble_server
+    nimble_server.state.reset()
+
+
+@pytest.fixture(scope="session")
+def wsapi_server():
+    from tests import hpesim
+
+    running = hpesim.start("wsapi")
+    yield running
+    running.stop()
+
+
+@pytest.fixture
+def wsapi_sim(wsapi_server):
+    wsapi_server.state.reset()
+    yield wsapi_server
+    wsapi_server.state.reset()

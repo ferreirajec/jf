@@ -614,7 +614,9 @@ async def build_datacenter(db: AsyncSession, site: str | None = None) -> Datacen
             # The array's own name for the port (node and port, e.g. ontap-01 0e) and the LIF.
             lif = found[1]
             array_port = " ".join(x for x in (lif.get("node"), lif.get("port")) if x) or login.wwpn
-            detail = [f"fabric {fabric}" if fabric else None, f"LIF {lif.get('name')}", login.wwpn]
+            # ONTAP: the LIF's name; HPE arrays have no LIFs (their names are node:port).
+            lif_name = f"LIF {lif.get('name')}" if lif.get("lif", True) else None
+            detail = [f"fabric {fabric}" if fabric else None, lif_name, login.wwpn]
         else:
             array_port, detail = login.wwpn, [f"fabric {fabric}" if fabric else None]
         link = DcLink(login.port, array_port, " · ".join(x for x in detail if x) or None)

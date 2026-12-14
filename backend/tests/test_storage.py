@@ -141,6 +141,8 @@ async def test_api_credential_and_device_fields(client, admin_headers):
     r = await client.get("/api/v1/devices/api-platforms", headers=admin_headers)
     assert r.json() == [
         "netapp_ontap",
+        "hpe_nimble",
+        "hpe_alletra",
         "vmware_vcenter",
         "microsoft_hyperv",
         "hpe_morpheus",
@@ -252,6 +254,7 @@ async def test_discovery_over_the_api(client, admin_headers, ontap_sim):
             "size_bytes": 600 * GIB,
             "os_type": "windows",
             "igroups": ["sql_hosts"],
+            "naa": None,  # ONTAP: derived from the serial number
         }
     ]
     r = await client.get("/api/v1/storage/summary", headers=admin_headers)

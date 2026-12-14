@@ -122,6 +122,7 @@ class LunOut(BaseModel):
     size_bytes: int | None
     os_type: str | None
     igroups: list[str]
+    naa: str | None = None
 
 
 class StorageSystemOut(BaseModel):

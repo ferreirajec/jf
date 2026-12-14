@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+from app.storage.hpe_nimble import NimbleDriver
+from app.storage.hpe_wsapi import WsapiDriver
 from app.storage.ontap import OntapDriver
 
-DRIVERS = {OntapDriver.platform: OntapDriver}
+DRIVERS = {d.platform: d for d in (OntapDriver, NimbleDriver, WsapiDriver)}
+# Volume / LUN provisioning through DCM jobs: ONTAP only for now.
+PROVISIONING_PLATFORMS = {OntapDriver.platform}
+# Platforms whose pools all draw on the system's free space (3PAR / Primera / Alletra CPGs).
+SHARED_FREE_SPACE = {WsapiDriver.platform}
 
 
 def api_platforms() -> list[str]:
@@ -23,7 +29,7 @@ def driver_for(
     password: str,
     verify_tls: bool,
     timeout: float = 30,
-) -> OntapDriver:
+) -> OntapDriver | NimbleDriver | WsapiDriver:
     cls = DRIVERS.get(platform or OntapDriver.platform)
     if cls is None:
         from app.storage.base import StorageError

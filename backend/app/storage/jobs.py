@@ -39,7 +39,7 @@ from app.models import (
 )
 from app.models.job import ACTIVE_JOB_STATUSES
 from app.storage.base import GIB, Hooks, Operation, StorageError, gib
-from app.storage.drivers import DRIVERS
+from app.storage.drivers import DRIVERS, PROVISIONING_PLATFORMS
 from app.storage.service import driver_for_device
 from app.vault.credentials import unusable
 
@@ -74,6 +74,8 @@ def ineligible_reason(device: Device) -> str | None:
         return "no API credential"
     if (device.api_platform or "netapp_ontap") not in DRIVERS:
         return f"no storage driver for {device.api_platform}"
+    if (device.api_platform or "netapp_ontap") not in PROVISIONING_PLATFORMS:
+        return f"provisioning is not available for {device.api_platform} yet"
     return None
 
 

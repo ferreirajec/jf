@@ -219,7 +219,7 @@ export function DeviceDetailPage() {
               value={d.api_platform ?? ""}
               onChange={(e) => update.mutate({ api_platform: e.target.value || null })}
             >
-              <option value="">default (netapp_ontap)</option>
+              <option value="">default (NetApp ONTAP)</option>
               {apiPlatforms.data?.map((p) => (
                 <option key={p} value={p}>
                   {PLATFORM_LABEL[p] ? `${PLATFORM_LABEL[p]} (${p})` : p}

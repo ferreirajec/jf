@@ -19,6 +19,8 @@ export const PLATFORM_LABEL: Record<string, string> = {
   hpe_morpheus: "HPE Morpheus VM Essentials",
   hpe_simplivity: "HPE SimpliVity (OVC)",
   netapp_ontap: "NetApp ONTAP",
+  hpe_nimble: "HPE Alletra 5000/6000, Nimble (NimbleOS API)",
+  hpe_alletra: "HPE Alletra MP, 9000, Primera, 3PAR (WSAPI)",
 };
 
 /** The API port each platform listens on by default (Hyper-V: WinRM over HTTPS). */
@@ -28,6 +30,8 @@ export const DEFAULT_API_PORT: Record<string, number> = {
   hpe_morpheus: 443,
   hpe_simplivity: 443,
   netapp_ontap: 443,
+  hpe_nimble: 5392,
+  hpe_alletra: 443, // 3PAR: 8080
 };
 
 export function isComputePlatform(platform: string | null | undefined): boolean {
