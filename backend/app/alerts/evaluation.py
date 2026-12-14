@@ -80,7 +80,6 @@ class Changes:
 
 
 async def _device_conditions(db: AsyncSession) -> list[Condition]:
-    settings = get_settings()
     devices = (await db.scalars(select(Device).order_by(Device.hostname))).all()
     baselines = list((await db.scalars(select(FirmwareBaseline))).all())
     out: list[Condition] = []
@@ -145,25 +144,88 @@ async def _device_conditions(db: AsyncSession) -> list[Condition]:
                 )
             )
 
-    by_id = {d.id: d for d in devices}
+    out.extend(await _capacity_conditions(db, {d.id: d for d in devices}))
+    return out
+
+
+async def _capacity_conditions(db: AsyncSession, by_id: dict[int, Device]) -> list[Condition]:
+    """Pools past the provisioning limit, named as the array names them (aggregate, pool,
+    CPG). The CPGs of a WSAPI array share the system's free space: one alert for the system."""
+    from app.storage.drivers import DRIVERS, SHARED_FREE_SPACE
+
+    settings = get_settings()
+    out: list[Condition] = []
+    shared: dict[int, list[StoragePool]] = {}
+    targets: list[tuple[int, str, str, int, int, int | None]] = []
     for pool in (await db.scalars(select(StoragePool).order_by(StoragePool.name))).all():
+        d = by_id.get(pool.device_id)
+        platform = (d.api_platform if d else None) or "netapp_ontap"
+        if platform in SHARED_FREE_SPACE:
+            shared.setdefault(pool.device_id, []).append(pool)
+            continue
         if not pool.size_bytes or pool.used_bytes is None:
             continue
-        percent = 100 * pool.used_bytes / pool.size_bytes
+        term = DRIVERS[platform].pool_term if platform in DRIVERS else "aggregate"
+        targets.append(
+            (
+                pool.device_id,
+                pool.name,
+                f"{term} {pool.name}",
+                pool.used_bytes,
+                pool.size_bytes,
+                pool.available_bytes,
+            )
+        )
+    for device_id, pools in shared.items():
+        used = sum(p.used_bytes or 0 for p in pools)
+        free = max((p.available_bytes or 0 for p in pools), default=0)
+        if used + free:
+            targets.append((device_id, "system", "system", used, used + free, free))
+    for device_id, key, what, used, size, free in targets:
+        percent = 100 * used / size
         if percent < settings.storage_max_pool_usage_percent:
             continue
-        d = by_id.get(pool.device_id)
-        host = d.hostname if d else f"device {pool.device_id}"
+        d = by_id.get(device_id)
+        host = d.hostname if d else f"device {device_id}"
         out.append(
             Condition(
-                f"capacity:{pool.device_id}:{pool.name}",
+                f"capacity:{device_id}:{key}",
                 AlertCategory.CAPACITY,
                 AlertSeverity.CRITICAL
                 if percent >= settings.alert_pool_critical_percent
                 else AlertSeverity.WARNING,
-                f"{host}: aggregate {pool.name} {percent:.0f}% used",
-                f"{capacity(pool.available_bytes)} free of {capacity(pool.size_bytes)}; the limit "
+                f"{host}: {what} {percent:.0f}% used",
+                f"{capacity(free)} free of {capacity(size)}; the limit "
                 f"for provisioning is {settings.storage_max_pool_usage_percent:g}%.",
+                d,
+            )
+        )
+    return out
+
+
+async def _readiness_conditions(db: AsyncSession) -> list[Condition]:
+    """Arrays whose latest update-readiness checks found errors. An array that could not be
+    read raises none here: the discovery's reachability alert covers it."""
+    from app.storage.readiness_service import latest
+
+    out: list[Condition] = []
+    for device_id, row in sorted((await latest(db)).items()):
+        if row.failure or row.errors == 0:
+            continue
+        d = await db.get(Device, device_id)
+        if d is None:
+            continue
+        errors = [c for c in row.checks or [] if c.get("status") == "error"]
+        lines = [f"{c.get('area')}: {c.get('detail')}" for c in errors[:SENSORS_SHOWN]]
+        if len(errors) > SENSORS_SHOWN:
+            lines.append(f"and {len(errors) - SENSORS_SHOWN} more")
+        out.append(
+            Condition(
+                f"readiness:{device_id}",
+                AlertCategory.READINESS,
+                AlertSeverity.WARNING,
+                f"{d.hostname}: not ready for an update ({row.summary})",
+                "; ".join(lines) or None,
                 d,
             )
         )
@@ -296,6 +358,7 @@ async def current_conditions(db: AsyncSession) -> list[Condition]:
         *(await _san_conditions(db)),
         *(await _hci_conditions(db)),
         *(await _vlan_conditions(db)),
+        *(await _readiness_conditions(db)),
     ]
 
 

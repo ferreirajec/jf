@@ -502,7 +502,8 @@ O worker avalia os alertas a cada minuto (`ALERT_EVALUATION_SECONDS`). Para isso
 | Reachability | a última descoberta não chegou ao equipamento | critical | a descoberta volta a ter sucesso |
 | Health | sensores em warning ou critical; o alerta lista os sensores | warning / critical | a saúde volta a ok |
 | Firmware compliance | a versão não está aprovada na baseline que se aplica | warning | a versão passa a estar aprovada |
-| Storage capacity | agregado acima de `STORAGE_MAX_POOL_USAGE_PERCENT` | warning; critical a partir de `ALERT_POOL_CRITICAL_PERCENT` (97) | a ocupação desce abaixo do limite |
+| Storage capacity | agregado (ONTAP), pool (Nimble) ou sistema (Alletra 9000/MP, Primera, 3PAR, onde os CPGs partilham o espaço livre) acima de `STORAGE_MAX_POOL_USAGE_PERCENT`; o título usa o termo da plataforma, por exemplo `nimble-grp01: pool default 95% used` ou `alletra-mp01: system 96% used` | warning; critical a partir de `ALERT_POOL_CRITICAL_PERCENT` (97) | a ocupação desce abaixo do limite |
+| Upgrade readiness | a última verificação de prontidão de um array (manual ou agendada) tem erros; o alerta lista-os | warning | uma verificação seguinte sem erros; uma verificação que não conseguiu ler o array também o resolve, porque já não se sabe o estado |
 | SAN fabrics | host ou array FC com login num só fabric (com dois ou mais fabrics conhecidos) | warning | passa a ter login nos dois fabrics |
 | VLANs (host vs switch) | a porta do switch onde está uma NIC de um host não transporta as VLANs que o host usa (trunk sem a VLAN, VLAN igual à nativa, porta access); um alerta por porta | warning | a porta passa a transportar as VLANs (ou o host deixa de as usar) |
 | HCI (SimpliVity) | uma verificação da federação SimpliVity em erro ou aviso (versões, Arbiter, OVC, federação, storage, hardware); um alerta por verificação e alvo | critical (erro) / warning (aviso) | a descoberta seguinte já não mostra o problema |
@@ -786,6 +787,21 @@ ser atualizado. Correm de três formas:
 - **Na página do array.** No bloco Storage, o botão **Check upgrade readiness** está disponível
   para todos os papéis menos `viewer` e `auditor`.
   - Na API: `POST /api/v1/storage/systems/{id}/readiness`.
+- **Agendadas.** O worker (`beat`) verifica de hora a hora quais os arrays com credencial de API
+  cuja última verificação tem mais de `STORAGE_READINESS_INTERVAL_HOURS` (24) horas, e corre-as um
+  a um. Ficam de fora os arrays em manutenção e os que estão num job a correr. Com `0` não há
+  verificações agendadas.
+
+Os resultados ficam guardados (os últimos `STORAGE_READINESS_KEEP`, 30 por omissão, por array),
+tanto os manuais como os agendados, incluindo os que não conseguiram ler o array:
+- a página Storage mostra em cada array o último resultado (**Ready**, **Not ready · N errors**,
+  **Check failed** ou **Not checked**), e o bloco do array mostra o detalhe;
+- `GET /api/v1/storage/systems/{id}/readiness` devolve o último resultado (404 se nunca foi
+  verificado) e `GET /api/v1/storage/systems/{id}/readiness/history` o histórico, do mais recente
+  para o mais antigo, sem o detalhe das verificações;
+- um resultado com erros abre um alerta **Upgrade readiness** (ver [Alertas](#alertas-e-notificações)).
+
+Variáveis (`.env`): `STORAGE_READINESS_INTERVAL_HOURS` (24) e `STORAGE_READINESS_KEEP` (30).
 - **Como script, sem a aplicação.** Útil antes de registar o array:
 
   ```bash

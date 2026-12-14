@@ -14,6 +14,7 @@ from app.core.config import get_settings
 from app.discovery.service import run_discovery
 from app.jobs.service import dispatch_due, run_job
 from app.models import Device, DiscoveryRun, JobTarget, RunStatus, TargetStatus, has_credentials
+from app.storage.readiness_service import due_arrays, run_readiness
 from app.workers.celery_app import celery_app
 
 logger = structlog.get_logger("dcm.worker")
@@ -131,6 +132,30 @@ def evaluate_alerts_task() -> dict:
     if any(result.values()):
         logger.info("alerts evaluated", **result)
     return result
+
+
+@celery_app.task(name="dcm.queue_storage_readiness")
+def queue_storage_readiness() -> int:
+    """One task per array due for its update-readiness checks."""
+    due = _run(due_arrays)
+    for device_id in due:
+        check_storage_readiness.delay(device_id)
+    if due:
+        logger.info("readiness checks queued", arrays=len(due))
+    return len(due)
+
+
+async def _check_array(db, device_id: int) -> str:
+    device = await db.get(Device, device_id)
+    if device is None:
+        return "gone"
+    row = await run_readiness(db, device, "scheduled")
+    return row.summary
+
+
+@celery_app.task(name="dcm.check_storage_readiness")
+def check_storage_readiness(device_id: int) -> str:
+    return _run(lambda db: _check_array(db, device_id))
 
 
 @celery_app.task(name="dcm.purge_audit")

@@ -8,6 +8,7 @@ export const CATEGORY_LABELS: Record<AlertCategory, string> = {
   san: "SAN fabrics",
   hci: "HCI (SimpliVity)",
   vlan: "VLANs (host vs switch)",
+  readiness: "Upgrade readiness",
   job: "Jobs",
 };
 

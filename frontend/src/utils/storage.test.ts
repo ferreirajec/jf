@@ -3,6 +3,7 @@ import type { StorageParams } from "../types/api";
 import {
   canProvision,
   formatCapacity,
+  readinessBadge,
   splitList,
   storageJobSummary,
   storageRules,
@@ -120,5 +121,30 @@ describe("storage platforms", () => {
     expect(storageJobSummary(p)).toBe(
       "Create volume alletra-mp01/vv-app01 · 100 GiB · SSD_r6 · FC for 21:00:f4:e9:d4:a1:b2:c3",
     );
+  });
+});
+
+describe("readiness badge", () => {
+  const base = {
+    checked_at: "2026-12-14T08:00:00Z",
+    trigger: "scheduled" as const,
+    ready: true,
+    errors: 0,
+    warnings: 0,
+    summary: "12 checks: 12 ok",
+    failure: null,
+  };
+  it("covers never checked, failed, not ready, warnings and ready", () => {
+    expect(readinessBadge(null).label).toBe("Not checked");
+    const failed = readinessBadge({ ...base, ready: false, summary: "could not be checked", failure: "timed out" });
+    expect(failed.label).toBe("Check failed");
+    expect(failed.title).toContain("Scheduled check");
+    expect(failed.title).toContain("timed out");
+    expect(readinessBadge({ ...base, ready: false, errors: 1 }).label).toBe("Not ready · 1 error");
+    expect(readinessBadge({ ...base, ready: false, errors: 3 }).style).toContain("red");
+    expect(readinessBadge({ ...base, warnings: 2 }).label).toBe("Ready · 2 warnings");
+    const ok = readinessBadge({ ...base, trigger: "manual" });
+    expect(ok.label).toBe("Ready");
+    expect(ok.title).toContain("Manual check");
   });
 });

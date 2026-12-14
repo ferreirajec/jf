@@ -8,7 +8,7 @@ import { api } from "../services/api";
 import type { StorageSystem, StorageSystemDetail } from "../types/api";
 import { formatDate } from "../utils/format";
 import { canRequestJobs } from "../utils/roles";
-import { canProvision, formatCapacity, storagePlatform, storageTerms } from "../utils/storage";
+import { canProvision, formatCapacity, readinessBadge, storagePlatform, storageTerms } from "../utils/storage";
 import { PLATFORM_LABEL } from "../utils/compute";
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -34,6 +34,7 @@ function SystemCard({
   onSelect: () => void;
   limit: number;
 }) {
+  const ready = s.has_api_credential ? readinessBadge(s.readiness) : null;
   return (
     <button
       onClick={onSelect}
@@ -60,6 +61,14 @@ function SystemCard({
       ) : (
         <div className="mt-2 text-xs text-amber-700">
           {s.has_api_credential ? "Not discovered yet" : "No API credential"}
+        </div>
+      )}
+      {ready && (
+        <div className="mt-1.5 text-xs">
+          <span className="text-slate-500">Upgrade readiness: </span>
+          <span title={ready.title} className={`rounded px-1.5 py-0.5 ${ready.style}`}>
+            {ready.label}
+          </span>
         </div>
       )}
     </button>

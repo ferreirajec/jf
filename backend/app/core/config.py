@@ -71,6 +71,9 @@ class Settings(BaseSettings):
     upgrade_reload_timeout_seconds: int = 1800  # until the device must be back
     ontap_update_timeout_seconds: int = 5 * 3600  # ONTAP rolling update, all nodes
     storage_max_pool_usage_percent: float = 90  # refuse to fill an aggregate beyond this
+    # How often the worker runs the update-readiness checks of every array; 0: never.
+    storage_readiness_interval_hours: int = 24
+    storage_readiness_keep: int = 30  # results kept per array
 
     # Alerts and notifications
     alert_evaluation_seconds: int = 60  # how often the worker evaluates alerts; 0: never

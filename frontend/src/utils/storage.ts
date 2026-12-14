@@ -1,4 +1,4 @@
-import type { StorageParams, StorageProtocol } from "../types/api";
+import type { ReadinessBrief, StorageParams, StorageProtocol } from "../types/api";
 
 const GIB = 1024 ** 3;
 
@@ -171,4 +171,24 @@ export function storageTerms(platform: string | null | undefined): StorageTerms 
 
 export function canProvision(platform: string | null | undefined): boolean {
   return PROVISIONING_PLATFORMS.includes(storagePlatform(platform));
+}
+
+/** A short badge for the latest upgrade readiness check of an array (stored, manual or scheduled). */
+export function readinessBadge(r: ReadinessBrief | null | undefined): { label: string; style: string; title: string } {
+  if (!r) return { label: "Not checked", style: "bg-slate-100 text-slate-600", title: "Upgrade readiness has not been checked yet" };
+  const when = `${r.trigger === "scheduled" ? "Scheduled" : "Manual"} check, ${new Date(r.checked_at).toLocaleString()}`;
+  if (r.failure) return { label: "Check failed", style: "bg-slate-200 text-slate-700", title: `${when}: ${r.failure}` };
+  if (!r.ready || r.errors > 0)
+    return {
+      label: `Not ready · ${r.errors} error${r.errors === 1 ? "" : "s"}`,
+      style: "bg-red-100 text-red-800",
+      title: `${when}: ${r.summary}`,
+    };
+  if (r.warnings > 0)
+    return {
+      label: `Ready · ${r.warnings} warning${r.warnings === 1 ? "" : "s"}`,
+      style: "bg-amber-100 text-amber-800",
+      title: `${when}: ${r.summary}`,
+    };
+  return { label: "Ready", style: "bg-emerald-100 text-emerald-800", title: `${when}: ${r.summary}` };
 }

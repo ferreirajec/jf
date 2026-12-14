@@ -587,6 +587,19 @@ export interface StorageSystem {
   used_bytes: number;
   available_bytes: number;
   provisioned_bytes: number;
+  readiness?: ReadinessBrief | null; // the latest upgrade readiness check, null if never checked
+}
+
+export type ReadinessTrigger = "manual" | "scheduled";
+
+export interface ReadinessBrief {
+  checked_at: string;
+  trigger: ReadinessTrigger;
+  ready: boolean;
+  errors: number;
+  warnings: number;
+  summary: string;
+  failure: string | null; // set when the array could not be read
 }
 
 export interface StorageSummary {
@@ -620,8 +633,12 @@ export interface ReadinessReport {
   device_id: number;
   hostname: string;
   checked_at: string;
+  trigger?: ReadinessTrigger;
   ready: boolean;
+  errors?: number;
+  warnings?: number;
   summary: string;
+  failure?: string | null;
   checks: ReadinessCheck[];
 }
 
@@ -644,9 +661,9 @@ export interface StorageJobCreate {
 }
 
 export type AlertSeverity = "info" | "warning" | "critical";
-export type AlertCategory = "compliance" | "health" | "reachability" | "capacity" | "job" | "san" | "hci" | "vlan";
+export type AlertCategory = "compliance" | "health" | "reachability" | "capacity" | "job" | "san" | "hci" | "vlan" | "readiness";
 export type AlertStatus = "open" | "acknowledged" | "resolved";
-export const ALERT_CATEGORIES: AlertCategory[] = ["reachability", "health", "compliance", "capacity", "san", "hci", "vlan", "job"];
+export const ALERT_CATEGORIES: AlertCategory[] = ["reachability", "health", "compliance", "capacity", "san", "hci", "vlan", "readiness", "job"];
 
 export interface Alert {
   id: number;

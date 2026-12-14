@@ -59,6 +59,7 @@ async def clean_tables():
             "san_logins",
             "san_ports",
             "san_switches",
+            "storage_readiness",
             "storage_luns",
             "storage_volumes",
             "storage_svms",

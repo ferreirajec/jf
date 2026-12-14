@@ -30,6 +30,7 @@ class AlertCategory(enum.StrEnum):
     SAN = "san"  # FC host or storage array logged in to a single fabric
     HCI = "hci"  # SimpliVity: version, Arbiter, virtual controller, federation or storage
     VLAN = "vlan"  # a host NIC's VLANs not carried by the switch port it is plugged into
+    READINESS = "readiness"  # the last update-readiness checks of an array found errors
 
 
 class AlertStatus(enum.StrEnum):
