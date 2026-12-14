@@ -17,19 +17,23 @@ must have been run once). A host sees a volume as ``naa.<wwn>``.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from app.compute.base import norm_wwn
 from app.plugins.base import DiscoveryResult, HealthSensorInfo, InventoryItemInfo
 from app.storage.base import (
+    Hooks,
     LunInfo,
+    Operation,
     PoolInfo,
     StorageError,
     StorageInventory,
     SvmInfo,
     VolumeInfo,
+    gib,
 )
-from app.storage.hpe_common import HpeRestClient, mib
+from app.storage.hpe_common import HpeRestClient, initiator_list, mib, mib_of, thin_room
 
 VOLUME_STATE = {1: "online", 2: "degraded", 3: "failed", 4: "unknown"}
 CPG_STATE = {1: "online", 2: "degraded", 3: "failed"}
@@ -38,6 +42,21 @@ PORT_READY = 4  # linkState
 PORT_TARGET = 2  # mode
 FC, ISCSI, FCOE = 1, 2, 3  # protocol
 HOST_PORT = (1, 8, 9)  # type: host, iSCSI, CNA
+
+
+GROW_VOLUME = 3  # PUT /volumes/{name} action
+# Volume and host names: up to 31 letters, digits, '.', '-' and '_'.
+VOLUME_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,31}$")
+
+
+def dcm_host(volume: str) -> str:
+    """The host DCM creates for initiators the array does not know yet."""
+    return ("dcm-" + volume)[:31]
+
+
+def fc_wwn(wwpn: str) -> str:
+    """ "21:00:f4:e9:d4:a1:b2:c3" -> "2100F4E9D4A1B2C3", as the WSAPI takes WWNs."""
+    return wwpn.replace(":", "").upper()
 
 
 def model_name(model: str | None) -> str | None:
@@ -70,6 +89,13 @@ class WsapiDriver(HpeRestClient):
     platform = "hpe_alletra"
     vendor = "HPE"
     token_header = "X-HP3PAR-WSAPI-SessionKey"
+    # Provisioning (see run): thin volumes, exported to hosts as VLUNs, grown only (the WSAPI
+    # cannot shrink a volume).
+    protocols = ("iscsi", "fc", "none")
+    volume_name = VOLUME_NAME
+    volume_name_hint = "letters, digits, '.', '-' and '_', up to 31"
+    pool_term = "CPG"
+    can_shrink = False
 
     async def login(self) -> None:
         body = await self.request(
@@ -153,6 +179,186 @@ class WsapiDriver(HpeRestClient):
         )
         result.storage = await self.inventory(system)
         return result
+
+    # --- provisioning ------------------------------------------------------------------
+
+    async def run(self, op: Operation, hooks: Hooks, dry_run: bool, max_usage: float) -> str:
+        """Pre-checks, then the change unless it is a dry run. Returns a summary."""
+        await hooks.step("pre-checks")
+        system = await self.request("GET", "/api/v1/system")
+        if op.svm != system.get("name"):
+            raise StorageError(f"this array is {system.get('name')}, not {op.svm}")
+        if op.kind == "create-volume":
+            return await self._create(op, hooks, dry_run, max_usage)
+        volume = await self.request("GET", f"/api/v1/volumes/{op.name}", missing_ok=True)
+        if volume is None:
+            raise StorageError(f"volume {op.name} does not exist")
+        if system_volume(volume):
+            raise StorageError(f"{op.name} is a snapshot or a volume of the array itself")
+        if op.kind == "resize-volume":
+            return await self._grow(op, volume, hooks, dry_run, max_usage)
+        if op.kind == "delete-volume":
+            return await self._delete(op, hooks, dry_run)
+        raise StorageError(f"unknown operation {op.kind!r}")
+
+    async def _room(self, max_usage: float) -> str:
+        """CPGs draw on the system's free space: the limit applies to the whole system."""
+        capacity = (await self.request("GET", "/api/v1/capacity")).get("allCapacity") or {}
+        total, free = mib(capacity.get("totalMiB")), mib(capacity.get("freeMiB"))
+        used = total - free if total is not None and free is not None else None
+        return thin_room("the system", total, used, max_usage)
+
+    async def _hosts_for(self, protocol: str, initiators: list[str]) -> tuple[list[str], list[str]]:
+        """(existing hosts holding the initiators, initiators no host has yet)."""
+        owner: dict[str, str] = {}
+        for h in await self.members("/api/v1/hosts"):
+            for path in h.get("FCPaths") or ():
+                if path.get("wwn"):
+                    owner[fc_wwn(path["wwn"])] = h["name"]
+            for path in h.get("iSCSIPaths") or ():
+                if path.get("name"):
+                    owner[path["name"].lower()] = h["name"]
+        hosts: list[str] = []
+        unknown: list[str] = []
+        for i in initiators:
+            key = fc_wwn(i) if protocol == "fc" else i
+            if key in owner:
+                if owner[key] not in hosts:
+                    hosts.append(owner[key])
+            else:
+                unknown.append(i)
+        return hosts, unknown
+
+    async def _create(self, op: Operation, hooks: Hooks, dry_run: bool, max_usage: float) -> str:
+        assert op.size_bytes and op.pool
+        if not VOLUME_NAME.match(op.name):
+            raise StorageError(f"{op.name!r} is not a valid volume name (up to 31 characters)")
+        if await self.request("GET", f"/api/v1/volumes/{op.name}", missing_ok=True):
+            raise StorageError(f"volume {op.name} already exists")
+        cpg = await self.request("GET", f"/api/v1/cpgs/{op.pool}", missing_ok=True)
+        if cpg is None:
+            raise StorageError(f"CPG {op.pool} does not exist")
+        if CPG_STATE.get(cpg.get("state")) == "failed":
+            raise StorageError(f"CPG {op.pool} is failed")
+        room = await self._room(max_usage)
+        hosts: list[str] = []
+        new: list[str] = []
+        if op.protocol != "none":
+            hosts, new = await self._hosts_for(
+                op.protocol, initiator_list(op.protocol, op.initiators)
+            )
+            if new and await self.request(
+                "GET", f"/api/v1/hosts/{dcm_host(op.name)}", missing_ok=True
+            ):
+                raise StorageError(f"host {dcm_host(op.name)} already exists")
+        await hooks.log(f"Pre-checks passed. {room}\n")
+        plan = f"volume {op.name} ({gib(op.size_bytes)}) in CPG {op.pool}"
+        targets = hosts + ([f"new host {dcm_host(op.name)} ({', '.join(new)})"] if new else [])
+        if targets:
+            plan += f", exported to {', '.join(targets)}"
+        if dry_run:
+            return f"pre-checks passed: would create {plan}; {room}"
+
+        await hooks.check_cancel()
+        await hooks.step("create volume")
+        await self.request(
+            "POST",
+            "/api/v1/volumes",
+            json={
+                "name": op.name,
+                "cpg": op.pool,
+                "sizeMiB": mib_of(op.size_bytes),
+                "tpvv": True,
+                "comment": "created by DCM",
+            },
+        )
+        if new:
+            await hooks.step("create host")
+            body: dict[str, Any] = {"name": dcm_host(op.name)}
+            if op.protocol == "fc":
+                body["FCWWNs"] = [fc_wwn(w) for w in new]
+            else:
+                body["iSCSINames"] = new
+            await self.request("POST", "/api/v1/hosts", json=body)
+            hosts.append(dcm_host(op.name))
+        for host in hosts:
+            await hooks.step("export volume")
+            await self.request(
+                "POST",
+                "/api/v1/vluns",
+                json={
+                    "volumeName": op.name,
+                    "hostname": host,
+                    "lun": 0,
+                    "autoLun": True,
+                    "maxAutoLun": 0,
+                },
+            )
+        return f"created {plan}"
+
+    async def _grow(
+        self, op: Operation, volume: dict, hooks: Hooks, dry_run: bool, max_usage: float
+    ) -> str:
+        assert op.size_bytes
+        current = mib(volume.get("sizeMiB")) or 0
+        if op.size_bytes == current:
+            raise StorageError(f"volume {op.name} is already {gib(current)}")
+        if op.size_bytes < current:
+            raise StorageError(
+                f"volume {op.name} is {gib(current)}: the WSAPI grows volumes but cannot "
+                "shrink them"
+            )
+        room = await self._room(max_usage)
+        await hooks.log(f"Pre-checks passed; {room}\n")
+        plan = f"volume {op.name} from {gib(current)} to {gib(op.size_bytes)}"
+        if dry_run:
+            return f"pre-checks passed: would resize {plan}; {room}"
+        await hooks.check_cancel()
+        await hooks.step("resize volume")
+        await self.request(
+            "PUT",
+            f"/api/v1/volumes/{op.name}",
+            json={"action": GROW_VOLUME, "sizeMiB": mib_of(op.size_bytes) - mib_of(current)},
+        )
+        return f"resized {plan}"
+
+    async def _delete(self, op: Operation, hooks: Hooks, dry_run: bool) -> str:
+        snapshots = [
+            v["name"] for v in await self.members("/api/v1/volumes") if v.get("copyOf") == op.name
+        ]
+        if snapshots:
+            raise StorageError(
+                f"volume {op.name} has {len(snapshots)} snapshot(s) ({', '.join(snapshots[:5])}); "
+                "delete them on the array first"
+            )
+        vluns = [v for v in await self.members("/api/v1/vluns") if v.get("volumeName") == op.name]
+        hosts = sorted({v.get("hostname") or "?" for v in vluns})
+        extra = f", exported to {', '.join(hosts)}" if vluns else ""
+        await hooks.log(f"Pre-checks passed: {op.name}{extra}\n")
+        if dry_run:
+            return f"pre-checks passed: would delete volume {op.name}{extra}"
+        await hooks.check_cancel()
+        for v in vluns:
+            await hooks.step("unexport volume")
+            vlun = f"{op.name},{v.get('lun')}"
+            if v.get("hostname"):
+                vlun += f",{v['hostname']}"
+            if v.get("portPos"):
+                vlun += f",{nsp(v['portPos'])}"
+            await self.request("DELETE", f"/api/v1/vluns/{vlun}")
+        await hooks.step("delete volume")
+        await self.request("DELETE", f"/api/v1/volumes/{op.name}")
+        await self._cleanup(op, hooks)
+        return f"deleted volume {op.name}{extra}"
+
+    async def _cleanup(self, op: Operation, hooks: Hooks) -> None:
+        """Remove the host DCM created for the volume, when nothing else is exported to it."""
+        name = dcm_host(op.name)
+        if await self.request("GET", f"/api/v1/hosts/{name}", missing_ok=True) is None:
+            return
+        if not any(v.get("hostname") == name for v in await self.members("/api/v1/vluns")):
+            await hooks.step("clean up")
+            await self.request("DELETE", f"/api/v1/hosts/{name}")
 
     async def inventory(self, system: dict) -> StorageInventory:
         name = system.get("name") or self.host

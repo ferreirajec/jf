@@ -5,6 +5,7 @@ import {
   formatCapacity,
   splitList,
   storageJobSummary,
+  storageRules,
   storageTerms,
   usageColor,
   usagePercent,
@@ -78,10 +79,46 @@ describe("storage platforms", () => {
     expect(storageTerms("something_else").pools).toBe("Aggregates");
   });
 
-  it("provisions on ONTAP only", () => {
+  it("provisions on ONTAP and the HPE arrays", () => {
     expect(canProvision(null)).toBe(true);
     expect(canProvision("netapp_ontap")).toBe(true);
-    expect(canProvision("hpe_nimble")).toBe(false);
-    expect(canProvision("hpe_alletra")).toBe(false);
+    expect(canProvision("hpe_nimble")).toBe(true);
+    expect(canProvision("hpe_alletra")).toBe(true);
+    expect(canProvision("vmware_vcenter")).toBe(false);
+  });
+
+  it("checks volume names as each array does", () => {
+    expect(volumeNameError("app-db01", "hpe_nimble")).toBeNull();
+    expect(volumeNameError("app_db01", "hpe_nimble")).not.toBeNull();
+    expect(volumeNameError("-x", "hpe_nimble")).not.toBeNull();
+    expect(volumeNameError("vv_app.01-a", "hpe_alletra")).toBeNull();
+    expect(volumeNameError("v".repeat(32), "hpe_alletra")).toBe("at most 31 characters");
+    expect(volumeNameError("app-01", "netapp_ontap")).not.toBeNull();
+  });
+
+  it("offers block protocols on the HPE arrays", () => {
+    expect(storageRules("hpe_alletra").protocols).toEqual(["iscsi", "fc", "none"]);
+    expect(storageRules(null).protocols).toEqual(["nfs", "iscsi", "none"]);
+    expect(storageRules("hpe_nimble").canShrink).toBe(false);
+    expect(storageRules("netapp_ontap").separateLun).toBe(true);
+  });
+
+  it("summarises HPE jobs", () => {
+    const p: StorageParams = {
+      operation: "create-volume",
+      platform: "hpe_alletra",
+      svm: "alletra-mp01",
+      name: "vv-app01",
+      pool: "SSD_r6",
+      size_bytes: 100 * GIB,
+      protocol: "fc",
+      nfs_clients: [],
+      initiators: ["21:00:f4:e9:d4:a1:b2:c3"],
+      os_type: null,
+      lun_size_bytes: null,
+    };
+    expect(storageJobSummary(p)).toBe(
+      "Create volume alletra-mp01/vv-app01 · 100 GiB · SSD_r6 · FC for 21:00:f4:e9:d4:a1:b2:c3",
+    );
   });
 });

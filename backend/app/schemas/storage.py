@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.compute.base import norm_wwn
+
 IQN = re.compile(r"^(iqn\.\d{4}-\d{2}\.[a-z0-9.\-]+(:\S+)?|eui\.[0-9a-f]{16})$", re.IGNORECASE)
 OS_TYPES = ("linux", "windows", "vmware", "hyper_v", "aix", "solaris", "xen", "hpux")
 
@@ -16,7 +18,7 @@ class StorageJobCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     pool: str | None = Field(default=None, max_length=255)
     size_gib: float | None = Field(default=None, gt=0, le=1024 * 1024)
-    protocol: Literal["nfs", "iscsi", "none"] = "none"
+    protocol: Literal["nfs", "iscsi", "fc", "none"] = "none"
     nfs_clients: list[str] = Field(default_factory=list, max_length=50)
     initiators: list[str] = Field(default_factory=list, max_length=50)
     os_type: str = "linux"
@@ -43,15 +45,7 @@ class StorageJobCreate(BaseModel):
     @field_validator("initiators")
     @classmethod
     def _initiators(cls, value: list[str]) -> list[str]:
-        found = []
-        for raw in value:
-            item = raw.strip().lower()
-            if not item:
-                continue
-            if not IQN.match(item):
-                raise ValueError(f"{item} is not an iSCSI name (iqn.… or eui.…)")
-            found.append(item)
-        return list(dict.fromkeys(found))
+        return list(dict.fromkeys(item for raw in value if (item := raw.strip().lower())))
 
     @field_validator("os_type")
     @classmethod
@@ -63,9 +57,14 @@ class StorageJobCreate(BaseModel):
     @model_validator(mode="after")
     def _required(self) -> "StorageJobCreate":
         if self.operation == "create-volume" and (not self.pool or not self.size_gib):
-            raise ValueError("a new volume needs an aggregate and a size")
+            raise ValueError("a new volume needs a pool (aggregate, CPG) and a size")
         if self.operation == "resize-volume" and not self.size_gib:
             raise ValueError("give the new size")
+        for item in self.initiators if self.operation == "create-volume" else ():
+            if self.protocol == "fc" and not norm_wwn(item):
+                raise ValueError(f"{item} is not a Fibre Channel WWPN")
+            if self.protocol == "iscsi" and not IQN.match(item):
+                raise ValueError(f"{item} is not an iSCSI name (iqn.… or eui.…)")
         if self.operation == "create-volume" and self.protocol == "iscsi" and self.lun_size_gib:
             if self.size_gib and self.lun_size_gib > self.size_gib:
                 raise ValueError("the LUN cannot be larger than its volume")

@@ -115,23 +115,6 @@ async def test_nimble_discovery(client, admin_headers, nimble_sim):
     assert sensors["nimble-a01 ctrl A power-supply"] == "ok"
     assert sensors["nimble-a01 shelf AF-208417-ES1 fan"] == "warning"
 
-    # Provisioning is ONTAP only for now.
-    r = await client.post(
-        "/api/v1/jobs/storage",
-        headers=admin_headers,
-        json={
-            "device_id": device_id,
-            "operation": "create-volume",
-            "svm": "nimble-grp01",
-            "name": "new01",
-            "pool": "default",
-            "size_gib": 10,
-            "protocol": "iscsi",
-            "igroup": "esx-cluster",
-        },
-    )
-    assert r.status_code == 422 and "provisioning is not available" in r.text, r.text
-
 
 async def test_wsapi_discovery(client, admin_headers, wsapi_sim):
     device_id = await _hpe(client, admin_headers, wsapi_sim, "hpe_alletra", "alletra-mp01")

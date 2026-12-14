@@ -4,11 +4,13 @@ import { useNavigate } from "react-router-dom";
 import { api } from "../services/api";
 import type { StorageProtocol, StorageSystemDetail, StorageVolume } from "../types/api";
 import { localInputToIso } from "../utils/jobs";
-import { formatCapacity, splitList, usagePercent, volumeNameError } from "../utils/storage";
+import { formatCapacity, splitList, storageRules, storageTerms, usagePercent, volumeNameError } from "../utils/storage";
 import { Field, inputClass } from "./Field";
 
 const GIB = 1024 ** 3;
 const OS_TYPES = ["linux", "windows", "vmware", "hyper_v", "aix", "solaris", "xen", "hpux"];
+/** The protocol names of a request, as the inventory lists them on an SVM / system. */
+const SVM_PROTOCOL: Record<StorageProtocol, string> = { nfs: "nfs", iscsi: "iscsi", fc: "fcp", none: "none" };
 
 export type StorageFormMode = { kind: "create" } | { kind: "resize" | "delete"; volume: StorageVolume };
 
@@ -24,17 +26,15 @@ interface Props {
 export function StorageJobForm({ system, mode, maxUsage, onClose }: Props) {
   const navigate = useNavigate();
   const volume = mode.kind === "create" ? null : mode.volume;
+  const rules = storageRules(system.api_platform);
+  const terms = storageTerms(system.api_platform);
   const runningSvms = system.svms.filter((s) => s.state === "running" || s.state == null);
   const [svm, setSvm] = useState(volume?.svm ?? runningSvms[0]?.name ?? "");
   const [name, setName] = useState(volume?.name ?? "");
   const [pool, setPool] = useState(system.pools.find((p) => p.state === "online")?.name ?? "");
   const [sizeGib, setSizeGib] = useState(volume?.size_bytes ? String(Math.round(volume.size_bytes / GIB)) : "100");
   const svmProtocols = system.svms.find((s) => s.name === svm)?.protocols ?? [];
-  const protocols: StorageProtocol[] = [
-    ...(svmProtocols.includes("nfs") ? (["nfs"] as const) : []),
-    ...(svmProtocols.includes("iscsi") ? (["iscsi"] as const) : []),
-    "none",
-  ];
+  const protocols = rules.protocols.filter((p) => p === "none" || svmProtocols.includes(SVM_PROTOCOL[p]));
   const [protocol, setProtocol] = useState<StorageProtocol>(protocols[0]);
   const [clients, setClients] = useState("");
   const [initiators, setInitiators] = useState("");
@@ -53,12 +53,16 @@ export function StorageJobForm({ system, mode, maxUsage, onClose }: Props) {
 
   const effectiveProtocol = protocols.includes(protocol) ? protocol : protocols[0];
   const size = Number(sizeGib);
-  const nameError = mode.kind === "create" && name ? volumeNameError(name) : null;
+  const nameError = mode.kind === "create" && name ? volumeNameError(name, system.api_platform) : null;
   const chosenPool = system.pools.find((p) => p.name === pool);
+  // Thin volumes take no space now: the limit applies to the pool as it is.
   const poolAfter =
     mode.kind === "create" && chosenPool && size > 0
-      ? usagePercent((chosenPool.used_bytes ?? 0) + size * GIB, chosenPool.size_bytes)
+      ? usagePercent((chosenPool.used_bytes ?? 0) + (rules.thin ? 0 : size * GIB), chosenPool.size_bytes)
       : null;
+  const currentGib = volume?.size_bytes ? volume.size_bytes / GIB : 0;
+  const shrinkRefused = mode.kind === "resize" && !rules.canShrink && size > 0 && size < currentGib;
+  const block = effectiveProtocol === "iscsi" || effectiveProtocol === "fc";
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -79,9 +83,9 @@ export function StorageJobForm({ system, mode, maxUsage, onClose }: Props) {
         size_gib: size,
         protocol: effectiveProtocol,
         nfs_clients: effectiveProtocol === "nfs" ? splitList(clients) : [],
-        initiators: effectiveProtocol === "iscsi" ? splitList(initiators) : [],
+        initiators: block ? splitList(initiators) : [],
         os_type: osType,
-        lun_size_gib: effectiveProtocol === "iscsi" && lunGib ? Number(lunGib) : null,
+        lun_size_gib: effectiveProtocol === "iscsi" && rules.separateLun && lunGib ? Number(lunGib) : null,
       });
     } else if (mode.kind === "resize") {
       create.mutate({ ...common, operation: "resize-volume", size_gib: size });
@@ -114,7 +118,7 @@ export function StorageJobForm({ system, mode, maxUsage, onClose }: Props) {
       {mode.kind === "create" && (
         <>
           <div className="grid grid-cols-4 gap-3">
-            <Field label="SVM">
+            <Field label={terms.svm}>
               <select className={inputClass} value={svm} onChange={(e) => setSvm(e.target.value)} required>
                 {runningSvms.map((s) => (
                   <option key={s.name} value={s.name}>
@@ -123,16 +127,16 @@ export function StorageJobForm({ system, mode, maxUsage, onClose }: Props) {
                 ))}
               </select>
             </Field>
-            <Field label="Volume name" hint={nameError ?? "letters, digits and _"}>
+            <Field label="Volume name" hint={nameError ?? `${rules.nameHint}, up to ${rules.maxName}`}>
               <input
                 className={`${inputClass} ${nameError ? "border-red-400" : ""}`}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 required
-                maxLength={200}
+                maxLength={rules.maxName}
               />
             </Field>
-            <Field label="Aggregate">
+            <Field label={terms.pool}>
               <select className={inputClass} value={pool} onChange={(e) => setPool(e.target.value)} required>
                 {system.pools.map((p) => (
                   <option key={p.name} value={p.name} disabled={p.state !== "online"}>
@@ -143,7 +147,13 @@ export function StorageJobForm({ system, mode, maxUsage, onClose }: Props) {
             </Field>
             <Field
               label="Size (GiB)"
-              hint={poolAfter != null ? `${pool} would be ${poolAfter}% used (limit ${maxUsage}%)` : undefined}
+              hint={
+                poolAfter == null
+                  ? undefined
+                  : rules.thin
+                    ? `thin: ${pool} is ${poolAfter}% used now (limit ${maxUsage}%)`
+                    : `${pool} would be ${poolAfter}% used (limit ${maxUsage}%)`
+              }
             >
               <input
                 type="number"
@@ -167,7 +177,15 @@ export function StorageJobForm({ system, mode, maxUsage, onClose }: Props) {
                     checked={effectiveProtocol === p}
                     onChange={() => setProtocol(p)}
                   />
-                  {p === "nfs" ? "NFS export" : p === "iscsi" ? "iSCSI LUN" : "none (volume only)"}
+                  {p === "nfs"
+                    ? "NFS export"
+                    : p === "iscsi"
+                      ? rules.separateLun
+                        ? "iSCSI LUN"
+                        : "iSCSI"
+                      : p === "fc"
+                        ? "Fibre Channel"
+                        : "none (volume only)"}
                 </label>
               ))}
             </div>
@@ -186,19 +204,26 @@ export function StorageJobForm({ system, mode, maxUsage, onClose }: Props) {
               />
             </Field>
           )}
-          {effectiveProtocol === "iscsi" && (
+          {block && (
             <div className="grid grid-cols-4 gap-3">
               <div className="col-span-2">
-                <Field label="Initiators (IQN)" hint="The hosts that see the LUN; an igroup is created for them">
+                <Field
+                  label={effectiveProtocol === "fc" ? "Initiators (WWPN)" : "Initiators (IQN)"}
+                  hint={rules.accessHint}
+                >
                   <textarea
                     className={`${inputClass} h-16 font-mono text-xs`}
                     value={initiators}
                     onChange={(e) => setInitiators(e.target.value)}
-                    placeholder="iqn.1994-05.com.redhat:db01"
+                    placeholder={effectiveProtocol === "fc" ? "21:00:f4:e9:d4:a1:b2:c3" : "iqn.1994-05.com.redhat:db01"}
                     required
                   />
                 </Field>
               </div>
+            </div>
+          )}
+          {effectiveProtocol === "iscsi" && rules.separateLun && (
+            <div className="grid grid-cols-4 gap-3">
               <Field label="Host OS">
                 <select className={inputClass} value={osType} onChange={(e) => setOsType(e.target.value)}>
                   {OS_TYPES.map((o) => (
@@ -229,10 +254,19 @@ export function StorageJobForm({ system, mode, maxUsage, onClose }: Props) {
               {formatCapacity(volume!.size_bytes)} ({formatCapacity(volume!.used_bytes)} used)
             </p>
           </Field>
-          <Field label="New size (GiB)" hint="Cannot go below the used space">
+          <Field
+            label="New size (GiB)"
+            hint={
+              shrinkRefused
+                ? "This array's volumes can grow, not shrink"
+                : rules.canShrink
+                  ? "Cannot go below the used space"
+                  : "Volumes on this array can only grow"
+            }
+          >
             <input
               type="number"
-              min={1}
+              min={rules.canShrink ? 1 : Math.ceil(currentGib)}
               step="any"
               className={inputClass}
               value={sizeGib}
@@ -246,8 +280,9 @@ export function StorageJobForm({ system, mode, maxUsage, onClose }: Props) {
       {mode.kind === "delete" && (
         <div className="space-y-2 text-sm">
           <p className="rounded bg-red-50 p-2 text-red-800">
-            The volume, its {volume!.lun_count} LUN(s) and their data are destroyed once the job runs. The export policy
-            and igroup this application created for it are removed when nothing else uses them.
+            {rules.separateLun
+              ? `The volume, its ${volume!.lun_count} LUN(s) and their data are destroyed once the job runs. The export policy and igroup this application created for it are removed when nothing else uses them.`
+              : "The volume and its data are destroyed once the job runs: the hosts lose access first. A volume with snapshots is refused. The initiator group or host this application created for it is removed when nothing else uses it."}
           </p>
           {!dryRun && (
             <Field label={`Type ${volume!.name} to confirm`}>
@@ -298,7 +333,7 @@ export function StorageJobForm({ system, mode, maxUsage, onClose }: Props) {
             </p>
           )}
           <button
-            disabled={create.isPending || !!nameError || deleteBlocked}
+            disabled={create.isPending || !!nameError || deleteBlocked || shrinkRefused}
             className={`rounded px-3 py-1 text-sm text-white disabled:opacity-50 ${
               mode.kind === "delete" && !dryRun ? "bg-red-700 hover:bg-red-600" : "bg-emerald-700 hover:bg-emerald-600"
             }`}

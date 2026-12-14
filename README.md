@@ -888,8 +888,8 @@ API `8443` e **Verify TLS certificate** desligado.
 
 ## Storage HPE (Alletra, Nimble, Primera, 3PAR)
 
-O inventário dos arrays HPE é lido pela API de cada família. Por agora é **só leitura**: o
-provisionamento de volumes e os upgrades continuam só para ONTAP.
+O inventário dos arrays HPE é lido pela API de cada família, e os volumes podem ser criados,
+aumentados e apagados por jobs, como no ONTAP. Os upgrades continuam só para ONTAP.
 
 | API platform | Modelos | API | Porta |
 |---|---|---|---|
@@ -897,8 +897,9 @@ provisionamento de volumes e os upgrades continuam só para ONTAP.
 | `hpe_alletra` | HPE Alletra Storage MP B10000; HPE Alletra 9000; HPE Primera; HPE 3PAR StoreServ 7000, 8000, 9000, 10000 e 20000 | WSAPI | 443 (3PAR: 8080) |
 
 **Ligar o array.**
-- Crie uma credencial **API** com um utilizador local só de leitura do array: `guest` no
-  NimbleOS, `browse` na WSAPI.
+- Crie uma credencial **API** com um utilizador local do array:
+  - para o inventário basta só leitura: `guest` no NimbleOS, `browse` na WSAPI;
+  - para provisionar é preciso `poweruser` no NimbleOS, `edit` na WSAPI.
 - No 3PAR, a WSAPI tem de ter sido ligada uma vez (`startwsapi`). Use a porta 8080 ou a que
   `showwsapi` indicar.
 - Crie o equipamento (tipo `storage`) com o IP de gestão e escolha a **API platform**. A porta por
@@ -927,13 +928,36 @@ outros. Na tabela de LUNs aparece o identificador SCSI que os hosts veem.
 - No diagrama do datacenter, as portas FC do array são reconhecidas pelo WWPN nos logins de
   destino dos switches SAN (por exemplo `ctrl A fc1` ou `node 0 0:2:1`).
 
+**Provisionamento.** Usa a página Storage e a mesma aprovação a quatro olhos do ONTAP. A
+credencial precisa de um papel com escrita: `poweruser` no NimbleOS, `edit` na WSAPI.
+
+| Operação | Nimble / Alletra 5000/6000 | Alletra MP / 9000 / Primera / 3PAR |
+|---|---|---|
+| **Provision volume**, iSCSI ou FC | volume thin no pool. Cria o initiator group `<volume>-ig` com os IQN/WWPN e dá-lhe acesso (ACR) | volume thin (TPVV) no CPG. Exporta (VLUN) para os hosts que o array já conhece pelos IQN/WWPN; os outros iniciadores vão para um host novo `dcm-<volume>` |
+| **Provision volume**, nenhum | só o volume | só o volume |
+| **Resize** | só aumentar | só aumentar (a WSAPI não reduz volumes) |
+| **Delete** | tira os acessos, põe offline, apaga; remove `<volume>-ig` se nada mais o usar | desexporta, apaga; remove `dcm-<volume>` se nada mais lhe estiver exportado |
+
+Verificações:
+- **Nomes dos volumes:**
+  - Nimble: letras, algarismos, `-`, `.` e `:`;
+  - WSAPI: letras, algarismos, `.`, `-` e `_`, até 31 caracteres.
+- **Protocolo:** tem de estar ativo no array. NFS não é oferecido.
+- **Limite de ocupação:** os volumes são thin, por isso o limite (`STORAGE_MAX_POOL_USAGE_PERCENT`)
+  aplica-se à ocupação atual do pool. Na WSAPI aplica-se à do sistema, porque os CPGs partilham o
+  espaço livre.
+- **Snapshots:** um volume com snapshots não é apagado. É preciso apagá-las no array primeiro.
+- **Objetos do array:** os initiator groups e hosts que o DCM não criou nunca são apagados.
+
 Para experimentar sem array:
 
 ```bash
 cd backend && python -m tests.hpesim nimble --port 5392
-# grupo nimble-grp01 (Alletra 6030), pool default, 4 volumes, iSCSI e FC
+# grupo nimble-grp01 (Alletra 6030), pool default, 4 volumes, iSCSI e FC; aceita
+# criar, aumentar e apagar volumes, initiator groups e ACRs
 cd backend && python -m tests.hpesim wsapi --port 8443
-# alletra-mp01 (Alletra Storage MP B10240), CPGs SSD_r6 e SSD_r1, 3 volumes
+# alletra-mp01 (Alletra Storage MP B10240), CPGs SSD_r6 e SSD_r1, 3 volumes, hosts esx01,
+# esx02 e sql-host; aceita criar, aumentar e apagar volumes, hosts e VLUNs
 # utilizador dcm-monitor, password hpe-array-pass-7781, certificado autoassinado
 ```
 

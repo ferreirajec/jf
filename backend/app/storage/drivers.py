@@ -7,8 +7,8 @@ from app.storage.hpe_wsapi import WsapiDriver
 from app.storage.ontap import OntapDriver
 
 DRIVERS = {d.platform: d for d in (OntapDriver, NimbleDriver, WsapiDriver)}
-# Volume / LUN provisioning through DCM jobs: ONTAP only for now.
-PROVISIONING_PLATFORMS = {OntapDriver.platform}
+# Volume / LUN provisioning through DCM jobs.
+PROVISIONING_PLATFORMS = {OntapDriver.platform, NimbleDriver.platform, WsapiDriver.platform}
 # Platforms whose pools all draw on the system's free space (3PAR / Primera / Alletra CPGs).
 SHARED_FREE_SPACE = {WsapiDriver.platform}
 

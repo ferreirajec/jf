@@ -4,11 +4,14 @@ turned into StorageError, and the model names."""
 from __future__ import annotations
 
 import ipaddress
+import re
+from collections.abc import Sequence
 from typing import Any
 
 import httpx
 
-from app.storage.base import StorageError
+from app.compute.base import norm_wwn
+from app.storage.base import StorageError, gib
 
 MIB = 1024**2
 
@@ -57,7 +60,8 @@ class HpeRestClient:
     def error_text(self, body: Any) -> str | None:
         return None
 
-    async def request(self, method: str, path: str, **kwargs: Any) -> Any:
+    async def request(self, method: str, path: str, missing_ok: bool = False, **kwargs: Any) -> Any:
+        """The decoded JSON answer; None for a 404 when ``missing_ok``."""
         if self.token is None and not getattr(self, "_logging_in", False):
             self._logging_in = True
             try:
@@ -78,6 +82,8 @@ class HpeRestClient:
                 f"{method} {path}: the array refused the request (HTTP {response.status_code}); "
                 "check the credential and its role"
             )
+        if response.status_code == 404 and missing_ok:
+            return None
         if response.status_code >= 400:
             try:
                 message = self.error_text(response.json())
@@ -93,6 +99,48 @@ class HpeRestClient:
             return response.json()
         except ValueError:
             raise StorageError(f"{method} {path}: the answer is not JSON") from None
+
+
+def mib_of(size_bytes: int) -> int:
+    """Bytes to whole MiB, rounded up: the arrays take sizes in MiB."""
+    return -(-size_bytes // MIB)
+
+
+IQN = re.compile(r"^(iqn\.\d{4}-\d{2}\.[^\s]+|eui\.[0-9a-f]{16}|naa\.[0-9a-f]{16,32})$")
+
+
+def initiator_list(protocol: str, initiators: Sequence[str]) -> list[str]:
+    """The host initiators of a request, checked: iSCSI names (iqn., eui.) in lower case, or
+    FC WWPNs as 16 hex digits, colon separated."""
+    out: list[str] = []
+    for raw in initiators:
+        value = raw.strip()
+        if protocol == "fc":
+            wwpn = norm_wwn(value)
+            if not wwpn:
+                raise StorageError(f"{raw!r} is not a Fibre Channel WWPN")
+            value = wwpn
+        else:
+            value = value.lower()
+            if not IQN.match(value):
+                raise StorageError(f"{raw!r} is not an iSCSI initiator name (iqn.…)")
+        if value not in out:
+            out.append(value)
+    if not out:
+        raise StorageError("no host initiators given")
+    return out
+
+
+def thin_room(name: str, size: int | None, used: int | None, max_usage: float) -> str:
+    """Thin volumes take space as they are written: creating or growing one does not change
+    the pool's usage now, but a pool past the limit takes no new volumes."""
+    if not size:
+        return f"{name}: capacity unknown"
+    percent = (used or 0) / size * 100
+    if percent > max_usage:
+        raise StorageError(f"{name} is {percent:.0f}% full (limit {max_usage:.0f}%)")
+    free = size - (used or 0)
+    return f"{name}: {percent:.0f}% used, {gib(free)} free (thin provisioned)"
 
 
 def in_subnet(address: str | None, network: str | None, netmask: str | None) -> bool:
