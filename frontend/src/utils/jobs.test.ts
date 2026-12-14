@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, localInputToIso, progressText } from "./jobs";
+import { API_UPGRADE_PLATFORMS, formatBytes, localInputToIso, progressText, upgradeStepLabels } from "./jobs";
 
 describe("progressText", () => {
   it("counts finished devices and lists problems", () => {
@@ -22,5 +22,15 @@ describe("localInputToIso", () => {
   it("converts local input to UTC ISO and ignores blanks", () => {
     expect(localInputToIso("")).toBeNull();
     expect(localInputToIso("2026-12-20T22:30")).toBe(new Date(2026, 11, 20, 22, 30).toISOString());
+  });
+});
+
+describe("upgradeStepLabels", () => {
+  it("names the steps of each kind of upgrade", () => {
+    expect(upgradeStepLabels("hpe_nimble").copy).toBe("downloading the package from HPE");
+    expect(upgradeStepLabels("hpe_nimble").upgrade).toBe("updating the controllers");
+    expect(upgradeStepLabels("netapp_ontap").upgrade).toBe("updating the nodes");
+    expect(upgradeStepLabels("cisco_ios")).toBe(upgradeStepLabels(null));
+    expect(API_UPGRADE_PLATFORMS).toEqual(["netapp_ontap", "hpe_nimble"]);
   });
 });

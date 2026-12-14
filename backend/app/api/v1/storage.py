@@ -38,9 +38,9 @@ from app.schemas.storage import (
     VolumeOut,
 )
 from app.storage.base import GIB, StorageError
-from app.storage.drivers import SHARED_FREE_SPACE
+from app.storage.drivers import DRIVERS, SHARED_FREE_SPACE
+from app.storage.hpe_readiness import array_readiness
 from app.storage.jobs import StorageRequest, create_storage_job
-from app.storage.readiness import check_readiness
 from app.storage.service import driver_for_device
 from app.vault.client import VaultError
 from app.vault.credentials import resolve
@@ -292,16 +292,17 @@ async def create_storage(db: DbSession, user: CurrentUser, body: StorageJobCreat
 
 @router.post("/storage/systems/{device_id}/readiness", response_model=ReadinessOut)
 async def storage_readiness(db: DbSession, user: CurrentUser, device_id: int) -> ReadinessOut:
-    """Checks, read-only, whether the cluster is in a state to be updated: HA, takeover and
-    giveback, aggregates, LIFs, SAN paths through both nodes, disks, SMB, SnapMirror..."""
+    """Checks, read-only, whether the array is in a state to be updated. ONTAP: HA, takeover
+    and giveback, aggregates, LIFs, SAN paths through both nodes, disks, SMB, SnapMirror...
+    HPE: controllers / nodes, host ports and paths through both, pools, volumes, alarms."""
     if user.role not in REQUESTER_ROLES:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Your role cannot run checks on devices")
     device = await db.get(Device, device_id)
     if device is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Device not found")
-    if (device.api_platform or "netapp_ontap") != "netapp_ontap":  # empty: the default, ONTAP
+    if (device.api_platform or "netapp_ontap") not in DRIVERS:  # empty: the default, ONTAP
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, "The checks are for NetApp ONTAP arrays"
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "The checks are for storage arrays"
         )
     credential = (
         await db.get(Credential, device.api_credential_id) if device.api_credential_id else None
@@ -316,7 +317,7 @@ async def storage_readiness(db: DbSession, user: CurrentUser, device_id: int) ->
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Vault: {exc}") from None
     try:
         async with driver_for_device(device, credential, timeout=60) as driver:
-            report = await check_readiness(driver, await fabrics_of_wwpns(db))
+            report = await array_readiness(driver, await fabrics_of_wwpns(db))
     except StorageError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"{device.hostname}: {exc}") from None
     return ReadinessOut(

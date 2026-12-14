@@ -3,7 +3,8 @@
 - ``nimble``: the NimbleOS REST API (HPE Alletra 5000/6000, Nimble). Group "nimble-grp01" of
   one Alletra 6030 (controllers A and B, one expansion shelf), pool "default", four
   volumes (one offline), iSCSI on subnet "iscsi-a" (VLAN 30) and two FC ports per
-  controller. Every list is paged (``startRow`` / ``endRow`` / ``totalRows``).
+  controller. Every list is paged (``startRow`` / ``endRow`` / ``totalRows``). The
+  software update actions (download, precheck, start) move on one read at a time.
 - ``wsapi``: the Web Services API of HPE Alletra Storage MP B10000 / Alletra 9000 /
   Primera / 3PAR. System "alletra-mp01", model "HPE Alletra Storage MP B10240", two nodes
   (node 1 offline when ``state.node_down``), CPGs SSD_r6 and SSD_r1, volumes with their
@@ -41,6 +42,8 @@ MiB = 1024**2
 # --- NimbleOS -------------------------------------------------------------------------------
 
 NIMBLE_VERSION = "6.1.2.200-1035784-opt"
+NIMBLE_NEXT = "6.1.2.300-1045123-opt"  # offered by InfoSight; the update job goes to it
+NIMBLE_BLOCKED = "6.2.0.0-1060113-opt"
 NIMBLE_SERIALS = {
     # volume name -> serial number (a host sees eui.<serial>)
     "vmfs-prod01": "6f4c0e2b9a1d7e3a6c9ce900a1b2c3d4",
@@ -156,6 +159,7 @@ def nimble_data(node_down: bool = False) -> dict[str, list[dict]]:
         ],
         "network_interfaces": [
             {
+                "array_name_or_serial": "nimble-a01",
                 "controller_name": ctrl,
                 "name": port,
                 "mac": f"00:0c:29:aa:0{n}:0{i}",
@@ -169,6 +173,7 @@ def nimble_data(node_down: bool = False) -> dict[str, list[dict]]:
         ],
         "fibre_channel_interfaces": [
             {
+                "array_name_or_serial": "nimble-a01",
                 "controller_name": ctrl,
                 "name": f"fc{p}",
                 "wwpn": f"56:c9:ce:90:4e:b2:0{n}:0{p}",
@@ -178,6 +183,35 @@ def nimble_data(node_down: bool = False) -> dict[str, list[dict]]:
             }
             for n, ctrl in enumerate("AB")
             for p in (1, 2)
+        ],
+        "alarms": [
+            {
+                "id": "2a28b1c2d3e4f5a6b7000000000000000000000001",
+                "array": "nimble-a01",
+                "object_name": "nimble-a01",
+                "severity": "warning",
+                "status": "open",
+                "type": "shelf_fan_degraded",
+                "activity": "Fan 2 of shelf AF-208417-ES1 is degraded",
+            },
+            {
+                "id": "2a28b1c2d3e4f5a6b7000000000000000000000002",
+                "array": "nimble-a01",
+                "object_name": "vmfs-prod01",
+                "severity": "critical",
+                "status": "acknowledged",
+                "type": "vol_space_low",
+                "activity": "Volume vmfs-prod01 was low on space",
+            },
+        ],
+        # the FC host of group hv-backup, logged in through a port of each controller
+        "fibre_channel_sessions": [
+            {
+                "id": f"2b28b1c2d3e4f5a6b70000000000000000000000{n:02d}",
+                "initiator_info": {"wwpn": "10:00:00:90:fa:1b:2c:3d"},
+                "target_info": {"wwpn": f"56:c9:ce:90:4e:b2:0{n}:01"},
+            }
+            for n in (0, 1)
         ],
     }
 
@@ -325,6 +359,22 @@ WSAPI_HOSTS = {
     "esx02": (["iqn.1998-01.com.vmware:esx02"], []),
     "sql-host": ([], ["10000090FA1B2C3D"]),
 }
+# initiator -> the host ports (node:slot:port) it is logged in through
+WSAPI_LOGINS = {
+    "iqn.1998-01.com.vmware:esx01": [
+        {"node": 0, "slot": 3, "cardPort": 1},
+        {"node": 1, "slot": 3, "cardPort": 1},
+    ],
+    "2100F4E9D4A1B2C3": [
+        {"node": 0, "slot": 2, "cardPort": 1},
+        {"node": 1, "slot": 2, "cardPort": 1},
+    ],
+    "iqn.1998-01.com.vmware:esx02": [{"node": 0, "slot": 3, "cardPort": 1}],
+    "10000090FA1B2C3D": [
+        {"node": 0, "slot": 2, "cardPort": 2},
+        {"node": 1, "slot": 2, "cardPort": 2},
+    ],
+}
 NIMBLE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:-]{0,214}$")
 WSAPI_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,31}$")
 
@@ -354,6 +404,27 @@ def _nimble_state() -> dict[str, list[dict]]:
             )
     data["initiator_groups"] = groups
     data["access_control_records"] = acrs
+    data["software_versions"] = [
+        {"version": NIMBLE_VERSION, "name": "current", "status": "installed"},
+        {
+            "version": NIMBLE_NEXT,
+            "name": "6.1.2.300",
+            "status": "available",
+            "total_bytes": 2 * GiB,
+            "downloaded_bytes": 0,
+            "blacklist_reason": "",
+            "release_status": "GA",
+        },
+        {
+            "version": NIMBLE_BLOCKED,
+            "name": "6.2.0.0",
+            "status": "available",
+            "total_bytes": 2 * GiB,
+            "downloaded_bytes": 0,
+            "blacklist_reason": "the group has an unsupported configuration for this release",
+            "release_status": "GA",
+        },
+    ]
     return data
 
 
@@ -363,11 +434,22 @@ def _wsapi_state() -> dict:
         {
             "id": n,
             "name": name,
-            "iSCSIPaths": [{"name": i} for i in iscsi],
-            "FCPaths": [{"wwn": w} for w in fc],
+            "iSCSIPaths": [
+                {"name": i, "IPAddr": f"10.0.2.{20 + n}", "portPos": WSAPI_LOGINS.get(i)}
+                for i in iscsi
+            ],
+            "FCPaths": [{"wwn": w, "portPos": WSAPI_LOGINS.get(w)} for w in fc],
         }
         for n, (name, (iscsi, fc)) in enumerate(WSAPI_HOSTS.items(), 1)
     ]
+    for host in data["hosts"]:
+        # one path entry per logged-in port, as "showhost" lists them
+        for key in ("iSCSIPaths", "FCPaths"):
+            paths = []
+            for p in host[key]:
+                for pos in p.pop("portPos") or [None]:
+                    paths.append({**p, **({"portPos": pos} if pos else {})})
+            host[key] = paths
     return data
 
 
@@ -383,6 +465,12 @@ class State:
     fail: set[str] = field(default_factory=set)  # "METHOD /path" prefixes answered 500
     data: dict = field(default_factory=dict)  # what the array holds; changed by the writes
     counter: int = 100
+    # NimbleOS software update: reads of the group / versions before a download or an
+    # update completes, and reads during the update answered 503 (the failover).
+    download_polls: int = 2
+    update_polls: int = 3
+    update_blips: int = 1
+    update_fails: bool = False
 
     def __post_init__(self) -> None:
         self.reset()
@@ -396,6 +484,10 @@ class State:
         self.fail = set()
         self.data = _nimble_state() if self.kind == "nimble" else _wsapi_state()
         self.counter = 100
+        self.download_polls, self.update_polls, self.update_blips = 2, 3, 1
+        self.update_fails = False
+        self._downloading: dict | None = None
+        self._updating: str | None = None
 
     def next_id(self) -> int:
         self.counter += 1
@@ -470,12 +562,99 @@ def build_nimble(state: State) -> FastAPI:
         state.closed += 1
         return {"data": {}}
 
+    def advance(obj: str) -> JSONResponse | None:
+        """The software download and update moving on, one read at a time."""
+        if obj == "software_versions" and state._downloading is not None:
+            v = state._downloading
+            if state.download_polls > 0:
+                state.download_polls -= 1
+                v["downloaded_bytes"] = v["total_bytes"] // 2
+            else:
+                v.update(status="downloaded", downloaded_bytes=v["total_bytes"])
+                data()["groups"][0]["update_downloading"] = False
+                state._downloading = None
+        if obj == "groups" and state._updating is not None:
+            group = data()["groups"][0]
+            if state.update_blips > 0:
+                state.update_blips -= 1
+                state.sessions.clear()  # the failover ends the sessions too
+                return error(503, "SM_http_service_unavailable", "Group management moving")
+            if state.update_polls > 0:
+                state.update_polls -= 1
+                group["update_progress_msg"] = (
+                    f"Updating controller {'B' if state.update_polls >= 2 else 'A'}"
+                )
+            elif state.update_fails:
+                group.update(update_state="failed", update_error_code="SM_ctrlr_not_ready")
+                state._updating = None
+            else:
+                target = state._updating
+                group.update(
+                    version_current=target, update_state="normal", update_progress_msg=None
+                )
+                for a in data()["arrays"]:
+                    a["version"] = target
+                for v in data()["software_versions"]:
+                    if v["version"] == target:
+                        v["status"] = "installed"
+                    elif v["name"] == "current":
+                        v["status"] = "available"
+                state._updating = None
+        return None
+
+    @app.post("/v1/groups/{group_id}/actions/{action}")
+    async def group_action(group_id: str, action: str, request: Request):
+        if not authorised(request):
+            return error(401, "SM_http_unauthorized", "Session token is invalid")
+        group = find("groups", group_id)
+        if group is None:
+            return error(404, "SM_enoent", "Group not found")
+        body = (await request.json()).get("data") or {}
+        versions = data()["software_versions"]
+        if action == "software_download":
+            v = next((x for x in versions if x["version"] == body.get("version")), None)
+            if v is None:
+                return error(400, "SM_invalid_arg_value", f"Unknown version {body.get('version')}")
+            if v.get("blacklist_reason"):
+                return error(400, "SM_sw_blacklisted", v["blacklist_reason"])
+            v.update(status="downloading", downloaded_bytes=0)
+            group["update_downloading"] = True
+            state._downloading = v
+            return {"data": {}}
+        if action == "software_cancel_download":
+            if state._downloading is not None:
+                state._downloading.update(status="available", downloaded_bytes=0)
+                state._downloading = None
+            group["update_downloading"] = False
+            return {"data": {}}
+        downloaded = next((x for x in versions if x["status"] == "downloaded"), None)
+        if action == "software_update_precheck":
+            if downloaded is None:
+                return error(400, "SM_sw_not_downloaded", "No software package downloaded")
+            return {
+                "data": {"version": downloaded["version"]},
+                "messages": [{"severity": "info", "text": "All precheck tests passed"}],
+            }
+        if action == "software_update_start":
+            if downloaded is None:
+                return error(400, "SM_sw_not_downloaded", "No software package downloaded")
+            group.update(
+                update_state="in_progress",
+                version_target=downloaded["version"],
+                update_array_names=[a["name"] for a in data()["arrays"]],
+            )
+            state._updating = downloaded["version"]
+            return {"data": {}}
+        return error(400, "SM_invalid_arg_value", f"Unknown action {action}")
+
     @app.get("/v1/{obj}/detail")
     async def detail(obj: str, request: Request):
         if not authorised(request):
             return error(401, "SM_http_unauthorized", "Session token is invalid")
         if obj in state.deny:
             return error(403, "SM_http_forbidden", "Permission denied")
+        if (answer := advance(obj)) is not None:
+            return answer
         if obj == "controllers":
             rows = nimble_data(state.node_down)["controllers"]
         elif obj == "volumes":

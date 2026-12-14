@@ -4,7 +4,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Field, inputClass } from "../components/Field";
 import { api } from "../services/api";
 import type { FirmwareImage } from "../types/api";
-import { formatBytes, localInputToIso } from "../utils/jobs";
+import { API_UPGRADE_PLATFORMS, formatBytes, localInputToIso } from "../utils/jobs";
 
 /** The image a compliance row points to: same vendor as the device and the target version. */
 function imageFor(images: FirmwareImage[], vendor: string | undefined, version: string | null): FirmwareImage | undefined {
@@ -94,7 +94,9 @@ export function NewJobPage() {
         <p className="text-sm text-slate-500">
           {image?.platform === "netapp_ontap"
             ? "Each cluster is updated through the ONTAP REST API: pre-checks with the storage health checks (HA, takeover and giveback, aggregates, LIFs, SAN paths through both nodes, disks…; any error stops the job), package download, ONTAP's update checks, then an automated non-disruptive update node by node (takeover and giveback), and the version and health checks again."
-            : "Each device is upgraded over SSH: pre-checks, copy and MD5 check, boot image, reload, and a check of the version it comes back with."}{" "}
+            : image?.platform === "hpe_nimble"
+              ? "Each group is updated through the NimbleOS REST API: pre-checks with the storage health checks (controllers active and standby, data and FC ports on both, host logins, alarms…; any error stops the job), the version offered by HPE InfoSight, package download by the array, NimbleOS's update checks, then the non-disruptive update one controller at a time, and the version and health checks again."
+              : "Each device is upgraded over SSH: pre-checks, copy and MD5 check, boot image, reload, and a check of the version it comes back with."}{" "}
           Devices are upgraded {concurrency === 1 ? "one at a time" : `${concurrency} at a time`}.
         </p>
       </div>
@@ -181,7 +183,7 @@ export function NewJobPage() {
             </label>
             <label className={`flex items-center gap-2 ${dryRun ? "text-slate-400" : ""}`}>
               <input type="checkbox" checked={reload} disabled={dryRun} onChange={(e) => setReload(e.target.checked)} />
-              {image.platform === "netapp_ontap"
+              {API_UPGRADE_PLATFORMS.includes(image.platform)
                 ? "Start the update (off: download the package and run the checks only)"
                 : "Reload to activate (off: copy and set the boot image only)"}
             </label>

@@ -4,7 +4,7 @@ import { JobStatusBadge } from "../components/JobStatusBadge";
 import { api } from "../services/api";
 import { ACTIVE_JOB_STATUSES, type JobAction, type JobDetail } from "../types/api";
 import { formatDate } from "../utils/format";
-import { ONTAP_STEP_LABELS, STEP_LABELS, formatBytes, progressText } from "../utils/jobs";
+import { API_UPGRADE_PLATFORMS, formatBytes, progressText, upgradeStepLabels } from "../utils/jobs";
 import { STORAGE_STEP_LABELS, formatCapacity } from "../utils/storage";
 
 const OPERATION_LABELS: Record<string, string> = {
@@ -62,8 +62,8 @@ export function JobDetailPage() {
   const j = job.data;
   const p = j.params;
   const storage = j.kind === "storage-provision";
-  const ontap = p.platform === "netapp_ontap";
-  const steps = storage ? STORAGE_STEP_LABELS : ontap ? ONTAP_STEP_LABELS : STEP_LABELS;
+  const api_update = API_UPGRADE_PLATFORMS.includes(p.platform ?? "");
+  const steps = storage ? STORAGE_STEP_LABELS : upgradeStepLabels(p.platform);
 
   function onAction(action: JobAction) {
     if (action === "reject") {
@@ -155,10 +155,14 @@ export function JobDetailPage() {
             <Info label="File" value={p.filename} mono />
             <Info label="Size" value={formatBytes(p.size_bytes)} />
             <Info label="MD5" value={p.md5} mono />
-            <Info label="Source" value={p.source_url ?? "already on the devices"} mono />
             <Info
-              label={ontap ? "Update" : "Reload"}
-              value={j.dry_run ? "no (dry run)" : p.reload ? "yes" : ontap ? "no, download and checks only" : "no, staged only"}
+              label="Source"
+              value={p.platform === "hpe_nimble" ? "HPE InfoSight" : (p.source_url ?? "already on the devices")}
+              mono
+            />
+            <Info
+              label={api_update ? "Update" : "Reload"}
+              value={j.dry_run ? "no (dry run)" : p.reload ? "yes" : api_update ? "no, download and checks only" : "no, staged only"}
             />
             <Info label="Devices at a time" value={j.concurrency} />
             <Info label="Stop after failures" value={j.max_failures || "never"} />

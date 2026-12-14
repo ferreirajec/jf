@@ -190,7 +190,14 @@ DRIVERS: dict[str, type[Driver]] = {
 }
 
 
-API_UPGRADE_PLATFORMS = ("netapp_ontap",)  # through the array API: app/storage/upgrade.py
+# Through the array API: app/storage/upgrade.py (ONTAP), app/storage/hpe_upgrade.py (NimbleOS).
+API_UPGRADE_PLATFORMS = ("netapp_ontap", "hpe_nimble")
+# Arrays whose OS the API cannot update: why, for the image form.
+NO_API_UPGRADE = {
+    "hpe_alletra": "the WSAPI arrays (Alletra MP / 9000, Primera, 3PAR) are updated through "
+    "the Service Processor / SSMC or DSCC, not through their API; run their readiness checks "
+    "from the Storage page before and after"
+}
 
 
 def upgrade_platforms() -> list[str]:

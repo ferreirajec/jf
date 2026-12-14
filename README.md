@@ -479,7 +479,7 @@ Tempos de espera (`.env`):
 | `UPGRADE_RELOAD_WAIT_SECONDS` | 120 | espera antes de voltar a tentar o login |
 | `UPGRADE_POLL_INTERVAL_SECONDS` | 30 | intervalo entre tentativas |
 | `UPGRADE_RELOAD_TIMEOUT_SECONDS` | 1800 | prazo para o equipamento voltar |
-| `ONTAP_UPDATE_TIMEOUT_SECONDS` | 18000 | prazo para o update de um cluster ONTAP (todos os nós) |
+| `ONTAP_UPDATE_TIMEOUT_SECONDS` | 18000 | prazo para o update de um array pela API: cluster ONTAP (todos os nós) ou grupo NimbleOS |
 
 O `beat` arranca os jobs agendados à hora marcada e falha os que perderam a janela. Também volta a
 enviar jobs que o worker nunca recebeu e marca como falhados os jobs cujo worker morreu a meio, o que
@@ -823,6 +823,85 @@ Notas:
 - Se a API não deixar ler uma área, essa área aparece como "could not be checked". É um erro nas
   áreas Cluster, HA, Agregados, Rede e Caminhos SAN, e um aviso nas restantes.
 
+### Upgrade de HPE Alletra 5000/6000 e Nimble (pela API)
+
+Os grupos NimbleOS (HPE Alletra 5000 e 6000, HPE Nimble) são atualizados pela API REST, com a
+credencial API da descoberta. Esta credencial precisa do papel `poweruser` ou `administrator`. O
+pedido, a aprovação, a janela de manutenção e o registo funcionam como no ONTAP.
+
+1. Em **Firmware → Images**, registe a versão com:
+   - fabricante `HPE` e plataforma **HPE Alletra 5000/6000, Nimble (REST API)**;
+   - a versão como o NimbleOS a mostra (`6.1.2.300`). A versão completa
+     (`6.1.2.300-1045123-opt`) também serve;
+   - um nome qualquer como nome do ficheiro (`NOS-6.1.2.300`).
+
+   O URL e o MD5 não se usam: o array descarrega o pacote da HPE (InfoSight) e verifica-o.
+   Por isso, a versão tem de estar entre as que a HPE oferece ao grupo (*Software Versions*).
+2. O job executa estes passos:
+
+| Passo | Pedido à API | O que verifica ou faz |
+|---|---|---|
+| pré-verificações | `GET /v1/groups`, `/v1/software_versions` | versão atual, nenhum update nem download em curso, a versão oferecida ao grupo e não bloqueada (`blacklist_reason`), as verificações de prontidão |
+| download | `POST /v1/groups/{id}/actions/software_download {version}` | o array descarrega o pacote, acompanhado até `downloaded` |
+| verificações do NimbleOS | `POST .../actions/software_update_precheck` | as verificações do próprio NimbleOS |
+| update | `POST .../actions/software_update_start` | update sem paragem, uma controladora de cada vez (failover), acompanhado até o grupo correr a versão nova |
+| pós-verificação | `GET /v1/groups`, `/v1/arrays` | todos os arrays com a versão nova, e as verificações de prontidão de novo |
+
+O que acontece em cada caso:
+- **Dry run:** só lê do array. Se o pacote já estiver descarregado, também corre as verificações
+  do NimbleOS, que não mudam nada.
+- **Sem "Start the update":** o job descarrega o pacote e corre as verificações.
+- **Durante o failover** o endereço de gestão muda de controladora e a API deixa de responder
+  por momentos. O job tenta de novo, com uma sessão nova, até `ONTAP_UPDATE_TIMEOUT_SECONDS`.
+- **Update falhado ou parado:** o job falha com o estado e o código de erro do array. Retome o
+  update no array (`software_update_resume`) ou contacte o suporte HPE.
+- **Parar o job:** durante o download, o download é cancelado no array. Durante o update, o DCM
+  deixa de o acompanhar, mas o update continua: o NimbleOS não o deixa pausar.
+- **Fim do job:** uma descoberta regista a versão nova e o histórico de firmware.
+
+**Alletra MP / 9000, Primera e 3PAR.** A WSAPI não tem nenhuma chamada para atualizar o OS. Estes
+arrays atualizam-se pelo Service Processor / SSMC (3PAR, Primera, Alletra 9000) ou pelo DSCC
+(Alletra MP). O DCM recusa imagens para `hpe_alletra` e explica porquê. As verificações de
+prontidão estão disponíveis: corra-as antes e depois do update.
+
+### Verificações de prontidão dos arrays HPE
+
+São as mesmas três formas de correr que no ONTAP: no job de upgrade (só Nimble), no botão
+**Check upgrade readiness** da página do array, e como script:
+
+```bash
+docker compose exec backend python -m app.storage.hpe_readiness nimble 10.0.0.20 --user admin --insecure
+docker compose exec backend python -m app.storage.hpe_readiness wsapi 10.0.0.30 --user 3paradm --insecure
+```
+
+A palavra-passe vem de `HPE_PASSWORD` ou é pedida no terminal. Os códigos de saída são os do ONTAP.
+
+| Área | Nimble / Alletra 5000/6000 | Erro | Aviso |
+|---|---|---|---|
+| Group | arrays alcançáveis, mesma versão, nenhum update nem download em curso | array inalcançável, update em curso ou parado a meio | download em curso, versões diferentes |
+| Controllers / Shelves | uma controladora `active` e uma `standby` por array; fontes, ventoinhas e temperatura | outro estado, componente `failed` | componente `degraded` |
+| Pools | ocupação | — | acima de 90 % |
+| Volumes | online, com hosts ligados | — | volume offline com acessos, volume sem nenhuma ligação |
+| Network | portas de dados iSCSI das duas controladoras (a standby recebe os IPs no failover) e portas FC | porta de dados em baixo, controladora sem portas FC online | porta FC offline |
+| SAN paths | cada iniciador FC de um initiator group com volumes tem login pelas **duas controladoras** | login só por uma controladora | iniciador sem login |
+| SAN fabrics | como no ONTAP, se houver switches FC descobertos | — | porta ou host só num fabric |
+| Alarms | alarmes abertos | `critical` | `warning` |
+
+| Área | Alletra MP / 9000 / Primera / 3PAR | Erro | Aviso |
+|---|---|---|---|
+| System | todos os nós online | nó offline | — |
+| Host ports | portas host FC e iSCSI configuradas `ready`, e a porta parceira (mesmo slot:porta no outro nó do par) pronta para a assumir (persistent ports) enquanto o nó reinicia | porta em baixo, porta sem parceira pronta | — |
+| CPGs | estado | `failed` | `degraded` |
+| Volumes | estado dos volumes de utilizador | `failed` | `degraded` ou desconhecido |
+| SAN paths | cada host com VLUNs tem caminhos por **dois nós** | — | caminhos só por um nó (depende das persistent ports), host sem caminhos |
+| SAN fabrics | como no ONTAP, se houver switches FC descobertos | — | porta ou host só num fabric |
+
+Como no ONTAP, o array vê as sessões e não o multipathing de cada host. Confirme nos hosts que
+todos os caminhos estão ativos (no Windows, também no Nimble Connection Manager). As áreas
+essenciais que não se consigam ler contam como erro: Group, Controllers, Network e SAN paths no
+Nimble; System, Host ports e SAN paths na WSAPI. As outras contam como aviso. Por exemplo, um
+papel sem acesso aos alarmes dá um aviso.
+
 ## Storage (NetApp ONTAP)
 
 A página **Storage** mostra a capacidade dos arrays e permite pedir alterações de volumes, que
@@ -889,7 +968,8 @@ API `8443` e **Verify TLS certificate** desligado.
 ## Storage HPE (Alletra, Nimble, Primera, 3PAR)
 
 O inventário dos arrays HPE é lido pela API de cada família, e os volumes podem ser criados,
-aumentados e apagados por jobs, como no ONTAP. Os upgrades continuam só para ONTAP.
+aumentados e apagados por jobs, como no ONTAP. O Nimble também é atualizado por jobs, e todos têm
+verificações de prontidão (ver *Upgrade de HPE Alletra 5000/6000 e Nimble*).
 
 | API platform | Modelos | API | Porta |
 |---|---|---|---|
@@ -954,7 +1034,8 @@ Para experimentar sem array:
 ```bash
 cd backend && python -m tests.hpesim nimble --port 5392
 # grupo nimble-grp01 (Alletra 6030), pool default, 4 volumes, iSCSI e FC; aceita
-# criar, aumentar e apagar volumes, initiator groups e ACRs
+# criar, aumentar e apagar volumes, initiator groups e ACRs; oferece o NimbleOS
+# 6.1.2.300 (e 6.2.0.0, bloqueado) e simula o download e o update
 cd backend && python -m tests.hpesim wsapi --port 8443
 # alletra-mp01 (Alletra Storage MP B10240), CPGs SSD_r6 e SSD_r1, 3 volumes, hosts esx01,
 # esx02 e sql-host; aceita criar, aumentar e apagar volumes, hosts e VLUNs
