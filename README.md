@@ -1025,7 +1025,8 @@ Verificações:
 - **Protocolo:** tem de estar ativo no array. NFS não é oferecido.
 - **Limite de ocupação:** os volumes são thin, por isso o limite (`STORAGE_MAX_POOL_USAGE_PERCENT`)
   aplica-se à ocupação atual do pool. Na WSAPI aplica-se à do sistema, porque os CPGs partilham o
-  espaço livre.
+  espaço livre: o espaço usado pelos CPGs a dividir por esse espaço mais o livre. É o mesmo número
+  que a página Storage e o formulário mostram.
 - **Snapshots:** um volume com snapshots não é apagado. É preciso apagá-las no array primeiro.
 - **Objetos do array:** os initiator groups e hosts que o DCM não criou nunca são apagados.
 

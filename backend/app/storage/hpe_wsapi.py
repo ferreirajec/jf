@@ -75,6 +75,14 @@ def system_volume(v: dict) -> bool:
     return v.get("copyType") == SNAPSHOT or name.startswith(".") or name == "admin"
 
 
+def cpg_used(cpg: dict) -> int:
+    """Bytes a CPG takes: user, snapshot admin and snapshot data space."""
+    return (
+        mib(sum((cpg.get(k) or {}).get("usedMiB") or 0 for k in ("UsrUsage", "SAUsage", "SDUsage")))
+        or 0
+    )
+
+
 def wsapi_naa(wwn: str | None) -> str | None:
     return f"naa.{wwn.lower()}" if wwn else None
 
@@ -202,10 +210,12 @@ class WsapiDriver(HpeRestClient):
         raise StorageError(f"unknown operation {op.kind!r}")
 
     async def _room(self, max_usage: float) -> str:
-        """CPGs draw on the system's free space: the limit applies to the whole system."""
+        """CPGs draw on the system's free space: the limit applies to the whole system, as
+        the CPGs' use over their use and that free space (what the Storage page shows)."""
         capacity = (await self.request("GET", "/api/v1/capacity")).get("allCapacity") or {}
-        total, free = mib(capacity.get("totalMiB")), mib(capacity.get("freeMiB"))
-        used = total - free if total is not None and free is not None else None
+        free = mib(capacity.get("freeMiB"))
+        used = sum(cpg_used(c) for c in await self.members("/api/v1/cpgs"))
+        total = used + free if free is not None else None
         return thin_room("the system", total, used, max_usage)
 
     async def _hosts_for(self, protocol: str, initiators: list[str]) -> tuple[list[str], list[str]]:
@@ -374,10 +384,7 @@ class WsapiDriver(HpeRestClient):
 
         inv = StorageInventory()
         for c in cpgs:
-            used = sum(
-                (c.get(k) or {}).get("usedMiB") or 0 for k in ("UsrUsage", "SAUsage", "SDUsage")
-            )
-            used_bytes = mib(used)
+            used_bytes = cpg_used(c)
             # A CPG takes space from the system's free capacity as it grows: what it could
             # still take is that free space, shared by every CPG.
             inv.pools.append(
