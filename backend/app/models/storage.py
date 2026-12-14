@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, String, func
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -63,3 +63,24 @@ class StorageLun(_DeviceOwned, Base):
     serial_number: Mapped[str | None] = mapped_column(String(64))
     igroups: Mapped[list[str]] = mapped_column(JSON, default=list)
     naa: Mapped[str | None] = mapped_column(String(64), index=True)
+
+
+class StorageReadiness(Base):
+    """The result of one run of the update-readiness checks of an array (kept for a while:
+    the latest says whether the array is ready, the others show how it changed)."""
+
+    __tablename__ = "storage_readiness"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    device_id: Mapped[int] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), index=True)
+    checked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+    trigger: Mapped[str] = mapped_column(String(16))  # manual | scheduled
+    ready: Mapped[bool] = mapped_column(Boolean, default=False)
+    errors: Mapped[int] = mapped_column(Integer, default=0)
+    warnings: Mapped[int] = mapped_column(Integer, default=0)
+    summary: Mapped[str] = mapped_column(String(255))
+    # [{area, status, detail}]; empty when the array could not be read
+    checks: Mapped[list[dict]] = mapped_column(JSON, default=list)
+    failure: Mapped[str | None] = mapped_column(Text)  # why the array could not be read

@@ -124,6 +124,18 @@ class LunOut(BaseModel):
     naa: str | None = None
 
 
+class ReadinessBrief(BaseModel):
+    """The latest checks of an array, as the Storage page lists it."""
+
+    checked_at: datetime
+    trigger: str
+    ready: bool
+    errors: int
+    warnings: int
+    summary: str
+    failure: str | None = None
+
+
 class StorageSystemOut(BaseModel):
     device_id: int
     hostname: str
@@ -144,6 +156,7 @@ class StorageSystemOut(BaseModel):
     used_bytes: int
     available_bytes: int
     provisioned_bytes: int  # sum of the volume sizes
+    readiness: ReadinessBrief | None = None  # the latest update-readiness checks
 
 
 class StorageSummary(BaseModel):
@@ -172,11 +185,15 @@ class ReadinessCheckOut(BaseModel):
 
 
 class ReadinessOut(BaseModel):
-    """Read-only checks of an ONTAP cluster before an update."""
+    """Read-only checks of an array before an update (ONTAP, NimbleOS, WSAPI)."""
 
     device_id: int
     hostname: str
     checked_at: datetime
+    trigger: str = "manual"  # manual | scheduled
     ready: bool
+    errors: int = 0
+    warnings: int = 0
     summary: str
     checks: list[ReadinessCheckOut]
+    failure: str | None = None  # the array could not be read

@@ -1,4 +1,4 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../services/api";
 import type { ReadinessStatus } from "../types/api";
 import { formatDate } from "../utils/format";
@@ -21,8 +21,21 @@ const WHAT_IS_READ: Record<string, string> = {
 };
 
 export function ReadinessPanel({ deviceId, platform }: { deviceId: number; platform?: string | null }) {
-  const check = useMutation({ mutationFn: () => api.storageReadiness(deviceId) });
-  const r = check.data;
+  const qc = useQueryClient();
+  const last = useQuery({
+    queryKey: ["storage", "readiness", deviceId],
+    queryFn: () => api.lastStorageReadiness(deviceId),
+  });
+  const check = useMutation({
+    mutationFn: () => api.storageReadiness(deviceId),
+    onSuccess: (report) => qc.setQueryData(["storage", "readiness", deviceId], report),
+    // A failed check is stored too: refresh so the card and the panel show it.
+    onSettled: (_report, error) => {
+      qc.invalidateQueries({ queryKey: ["storage", "summary"] });
+      if (error) qc.invalidateQueries({ queryKey: ["storage", "readiness", deviceId] });
+    },
+  });
+  const r = last.data;
   return (
     <div className="mt-4 border-t pt-3">
       <div className="flex items-center justify-between gap-4">
@@ -46,7 +59,12 @@ export function ReadinessPanel({ deviceId, platform }: { deviceId: number; platf
           {check.error.message}
         </p>
       )}
-      {r && (
+      {r?.failure && !check.error && (
+        <p role="alert" className="mt-2 text-sm text-red-600">
+          The last check could not read the array ({formatDate(r.checked_at)}): {r.failure}
+        </p>
+      )}
+      {r && !r.failure && (
         <div className="mt-3">
           <p
             role="status"
@@ -59,7 +77,9 @@ export function ReadinessPanel({ deviceId, platform }: { deviceId: number; platf
             }`}
           >
             {r.ready ? "Ready for the update" : "Not ready for the update"}: {r.summary}
-            <span className="ml-2 font-normal text-slate-500">({formatDate(r.checked_at)})</span>
+            <span className="ml-2 font-normal text-slate-500">
+              ({r.trigger === "scheduled" ? "scheduled check" : "checked"} {formatDate(r.checked_at)})
+            </span>
           </p>
           <table className="w-full text-sm">
             <tbody>

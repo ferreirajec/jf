@@ -29,6 +29,12 @@ if settings.audit_retention_days > 0:
         "task": "dcm.purge_audit",
         "schedule": 6 * 3600.0,
     }
+if settings.storage_readiness_interval_hours > 0:
+    # Queues the update-readiness checks of the arrays whose last check is too old.
+    celery_app.conf.beat_schedule["storage-readiness"] = {
+        "task": "dcm.queue_storage_readiness",
+        "schedule": 3600.0,
+    }
 if settings.alert_evaluation_seconds > 0:
     # Raises and resolves alerts, and sends them to the notification channels.
     celery_app.conf.beat_schedule["evaluate-alerts"] = {

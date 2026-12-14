@@ -10,7 +10,7 @@ from sqlalchemy import func, or_, select
 from app.api.deps import CurrentUser, DbSession
 from app.api.v1.jobs import _detail
 from app.core.config import get_settings
-from app.jobs.service import REQUESTER_ROLES, JobError, utcnow
+from app.jobs.service import REQUESTER_ROLES, JobError
 from app.models import (
     Credential,
     Device,
@@ -19,15 +19,16 @@ from app.models import (
     JobTarget,
     StorageLun,
     StoragePool,
+    StorageReadiness,
     StorageSvm,
     StorageVolume,
 )
 from app.models.job import ACTIVE_JOB_STATUSES
-from app.san.service import fabrics_of_wwpns
 from app.schemas.job import JobDetail
 from app.schemas.storage import (
     LunOut,
     PoolOut,
+    ReadinessBrief,
     ReadinessCheckOut,
     ReadinessOut,
     StorageJobCreate,
@@ -37,13 +38,11 @@ from app.schemas.storage import (
     SvmOut,
     VolumeOut,
 )
-from app.storage.base import GIB, StorageError
+from app.storage.base import GIB
 from app.storage.drivers import DRIVERS, SHARED_FREE_SPACE
-from app.storage.hpe_readiness import array_readiness
 from app.storage.jobs import StorageRequest, create_storage_job
-from app.storage.service import driver_for_device
+from app.storage.readiness_service import latest, run_readiness
 from app.vault.client import VaultError
-from app.vault.credentials import resolve
 
 router = APIRouter(tags=["storage"])
 
@@ -90,9 +89,11 @@ async def _system_outs(db: DbSession, devices: list[Device]) -> list[StorageSyst
             )
         ).all()  # type: ignore[arg-type]
     )
+    checked = await latest(db, ids)
     outs = []
     for d in devices:
         mine = pools.get(d.id, [])
+        last = checked.get(d.id)
         outs.append(
             StorageSystemOut(
                 device_id=d.id,
@@ -112,6 +113,17 @@ async def _system_outs(db: DbSession, devices: list[Device]) -> list[StorageSyst
                 lun_count=luns.get(d.id, 0),
                 **_capacity(d, mine),
                 provisioned_bytes=int(provisioned.get(d.id, 0) or 0),
+                readiness=ReadinessBrief(
+                    checked_at=last.checked_at,
+                    trigger=last.trigger,
+                    ready=last.ready,
+                    errors=last.errors,
+                    warnings=last.warnings,
+                    summary=last.summary,
+                    failure=last.failure,
+                )
+                if last
+                else None,
             )
         )
     return outs
@@ -312,21 +324,54 @@ async def storage_readiness(db: DbSession, user: CurrentUser, device_id: int) ->
             status.HTTP_422_UNPROCESSABLE_CONTENT, "The device has no API credential"
         )
     try:
-        await resolve(credential)
+        row = await run_readiness(db, device, "manual")
     except VaultError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Vault: {exc}") from None
-    try:
-        async with driver_for_device(device, credential, timeout=60) as driver:
-            report = await array_readiness(driver, await fabrics_of_wwpns(db))
-    except StorageError as exc:
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"{device.hostname}: {exc}") from None
+    if row.failure:
+        # Kept (the Storage page shows it), and reported as the array's answer.
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"{device.hostname}: {row.failure}")
+    return _readiness_out(device, row)
+
+
+def _readiness_out(device: Device, row: StorageReadiness) -> ReadinessOut:
     return ReadinessOut(
         device_id=device.id,
         hostname=device.hostname,
-        checked_at=utcnow(),
-        ready=report.ready,
-        summary=report.summary(),
-        checks=[
-            ReadinessCheckOut(area=c.area, status=c.status, detail=c.detail) for c in report.checks
-        ],
+        checked_at=row.checked_at,
+        trigger=row.trigger,
+        ready=row.ready,
+        errors=row.errors,
+        warnings=row.warnings,
+        summary=row.summary,
+        checks=[ReadinessCheckOut(**c) for c in row.checks or []],
+        failure=row.failure,
     )
+
+
+async def _array(db: DbSession, device_id: int) -> Device:
+    device = await db.get(Device, device_id)
+    if device is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Device not found")
+    return device
+
+
+@router.get("/storage/systems/{device_id}/readiness", response_model=ReadinessOut)
+async def last_readiness(db: DbSession, user: CurrentUser, device_id: int) -> ReadinessOut:
+    """The latest update-readiness checks of the array (on request or scheduled)."""
+    device = await _array(db, device_id)
+    row = (await latest(db, [device_id])).get(device_id)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "The array has not been checked yet")
+    return _readiness_out(device, row)
+
+
+@router.get("/storage/systems/{device_id}/readiness/history", response_model=list[ReadinessOut])
+async def readiness_history(db: DbSession, user: CurrentUser, device_id: int) -> list[ReadinessOut]:
+    """The kept results, newest first, without their checks."""
+    device = await _array(db, device_id)
+    rows = await db.scalars(
+        select(StorageReadiness)
+        .where(StorageReadiness.device_id == device_id)
+        .order_by(StorageReadiness.checked_at.desc(), StorageReadiness.id.desc())
+    )
+    return [_readiness_out(device, r).model_copy(update={"checks": []}) for r in rows]

@@ -32,7 +32,13 @@ from app.models.job import (
     TargetStatus,
 )
 from app.models.san import SanLogin, SanPort, SanSwitch, SanZone
-from app.models.storage import StorageLun, StoragePool, StorageSvm, StorageVolume
+from app.models.storage import (
+    StorageLun,
+    StoragePool,
+    StorageReadiness,
+    StorageSvm,
+    StorageVolume,
+)
 from app.models.topology import TopologyPosition
 from app.models.user import Role, User
 
@@ -84,6 +90,7 @@ __all__ = [
     "SanZone",
     "StorageLun",
     "StoragePool",
+    "StorageReadiness",
     "StorageSvm",
     "StorageVolume",
     "TargetStatus",

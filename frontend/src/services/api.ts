@@ -281,6 +281,17 @@ export const api = {
     request<{ ok: boolean; error: string | null }>(`/notification-channels/${id}/test`, { method: "POST" }),
   storageReadiness: (deviceId: number) =>
     request<ReadinessReport>(`/storage/systems/${deviceId}/readiness`, { method: "POST" }),
+  /** The latest stored check, or null when the array has not been checked yet. */
+  lastStorageReadiness: async (deviceId: number) => {
+    try {
+      return await request<ReadinessReport>(`/storage/systems/${deviceId}/readiness`);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    }
+  },
+  storageReadinessHistory: (deviceId: number) =>
+    request<ReadinessReport[]>(`/storage/systems/${deviceId}/readiness/history`),
   sanFabrics: () => request<SanFabric[]>("/san/fabrics"),
   sanSwitches: () => request<SanSwitch[]>("/san/switches"),
   sanSwitch: (deviceId: number) => request<SanSwitchDetail>(`/san/switches/${deviceId}`),
