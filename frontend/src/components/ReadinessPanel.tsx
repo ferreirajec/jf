@@ -1,7 +1,9 @@
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../services/api";
 import type { ReadinessStatus } from "../types/api";
 import { formatDate } from "../utils/format";
+import { readinessHistory } from "../utils/storage";
 
 const STATUS_STYLE: Record<ReadinessStatus, string> = {
   ok: "bg-emerald-100 text-emerald-800",
@@ -32,10 +34,18 @@ export function ReadinessPanel({ deviceId, platform }: { deviceId: number; platf
     // A failed check is stored too: refresh so the card and the panel show it.
     onSettled: (_report, error) => {
       qc.invalidateQueries({ queryKey: ["storage", "summary"] });
+      qc.invalidateQueries({ queryKey: ["storage", "readiness-history", deviceId] });
       if (error) qc.invalidateQueries({ queryKey: ["storage", "readiness", deviceId] });
     },
   });
   const r = last.data;
+  const [showHistory, setShowHistory] = useState(false);
+  const history = useQuery({
+    queryKey: ["storage", "readiness-history", deviceId],
+    queryFn: () => api.storageReadinessHistory(deviceId),
+    enabled: showHistory,
+  });
+  const rows = readinessHistory(history.data ?? []);
   return (
     <div className="mt-4 border-t pt-3">
       <div className="flex items-center justify-between gap-4">
@@ -95,6 +105,36 @@ export function ReadinessPanel({ deviceId, platform }: { deviceId: number; platf
             </tbody>
           </table>
         </div>
+      )}
+      {r && (
+        <details className="mt-3 text-sm" onToggle={(e) => setShowHistory(e.currentTarget.open)}>
+          <summary className="cursor-pointer text-slate-600">History</summary>
+          {history.isLoading && <p className="mt-2 text-slate-500">Loading…</p>}
+          {history.error && (
+            <p role="alert" className="mt-2 text-red-600">
+              {history.error.message}
+            </p>
+          )}
+          {rows.length > 0 && (
+            <table className="mt-2 w-full">
+              <tbody>
+                {rows.map((h, i) => (
+                  <tr key={i} className="border-t align-top">
+                    <td className="w-44 py-1.5 text-slate-600">{formatDate(h.checkedAt)}</td>
+                    <td className="w-20 py-1.5 text-slate-500">{h.trigger}</td>
+                    <td className="w-44 py-1.5">
+                      <span title={h.badge.title} className={`rounded px-1.5 py-0.5 text-xs ${h.badge.style}`}>
+                        {h.badge.label}
+                      </span>
+                      {h.changed && <span className="ml-1.5 text-xs font-medium text-sky-700">changed</span>}
+                    </td>
+                    <td className="py-1.5 text-slate-700">{h.detail}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </details>
       )}
     </div>
   );

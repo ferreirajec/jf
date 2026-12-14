@@ -36,6 +36,7 @@ from app.models.storage import (
     StorageLun,
     StoragePool,
     StorageReadiness,
+    StorageReadinessLock,
     StorageSvm,
     StorageVolume,
 )
@@ -91,6 +92,7 @@ __all__ = [
     "StorageLun",
     "StoragePool",
     "StorageReadiness",
+    "StorageReadinessLock",
     "StorageSvm",
     "StorageVolume",
     "TargetStatus",

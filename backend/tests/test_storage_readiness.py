@@ -10,9 +10,9 @@ from sqlalchemy import select, update
 from app.alerts.evaluation import evaluate_alerts
 from app.core.config import get_settings
 from app.db.session import SessionLocal
-from app.models import Alert, Device, DeviceStatus, StorageReadiness
+from app.models import Alert, Device, DeviceStatus, StorageReadiness, StorageReadinessLock
 from app.storage import readiness_service
-from app.storage.readiness_service import check_due, due_arrays
+from app.storage.readiness_service import LOCK_STALE, check_due, due_arrays, utcnow
 from tests.test_hpe_storage import _hpe
 from tests.test_storage import users  # noqa: F401 - fixtures
 
@@ -145,3 +145,32 @@ async def test_capacity_alert_names(client, users, nimble_sim, wsapi_sim, kind):
         alert = alerts[f"capacity:{device_id}:system"]
         assert alert.title == "alletra-mp01: system 96% used"
         assert alert.detail.startswith("1.0 TiB free of 24.0 TiB")
+
+
+async def test_one_run_at_a_time(client, users, nimble_sim):
+    """A check of the array is running (manual, or another worker): the next one is refused,
+    the schedule skips the array, and a lock left by a run that died is taken over."""
+    h = users["op"]
+    device_id = await _hpe(client, users["admin"], nimble_sim, "hpe_nimble", "nimble-grp01")
+    async with SessionLocal() as db:
+        db.add(StorageReadinessLock(device_id=device_id, started_at=utcnow()))
+        await db.commit()
+
+        r = await _check(client, h, device_id, expect=409)
+        assert r["detail"] == "nimble-grp01: the checks are already running"
+        assert await due_arrays(db) == []
+        assert await check_due(db) == 0
+        assert not (await db.scalars(select(StorageReadiness))).all()
+
+        # A lock older than LOCK_STALE: the run that took it died.
+        old = utcnow() - LOCK_STALE - timedelta(minutes=1)
+        await db.execute(update(StorageReadinessLock).values(started_at=old))
+        await db.commit()
+    await _check(client, h, device_id)
+    async with SessionLocal() as db:
+        # The lock is released after the run, also when the array could not be read.
+        assert not (await db.scalars(select(StorageReadinessLock))).all()
+        nimble_sim.state.fail = {"GET /v1/groups"}
+        await _check(client, h, device_id, expect=502)
+        assert not (await db.scalars(select(StorageReadinessLock))).all()
+        assert len((await db.scalars(select(StorageReadiness))).all()) == 2

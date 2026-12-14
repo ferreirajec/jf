@@ -1,4 +1,4 @@
-import type { ReadinessBrief, StorageParams, StorageProtocol } from "../types/api";
+import type { ReadinessBrief, ReadinessReport, StorageParams, StorageProtocol } from "../types/api";
 
 const GIB = 1024 ** 3;
 
@@ -191,4 +191,42 @@ export function readinessBadge(r: ReadinessBrief | null | undefined): { label: s
       title: `${when}: ${r.summary}`,
     };
   return { label: "Ready", style: "bg-emerald-100 text-emerald-800", title: `${when}: ${r.summary}` };
+}
+
+/** The brief of a stored result, as the history lists it. */
+export function readinessBrief(r: ReadinessReport): ReadinessBrief {
+  return {
+    checked_at: r.checked_at,
+    trigger: r.trigger ?? "manual",
+    ready: r.ready,
+    errors: r.errors ?? 0,
+    warnings: r.warnings ?? 0,
+    summary: r.summary,
+    failure: r.failure ?? null,
+  };
+}
+
+export interface ReadinessHistoryRow {
+  checkedAt: string;
+  trigger: string;
+  badge: { label: string; style: string; title: string };
+  detail: string;
+  /** The result differs from the one before it (older): the array's state changed. */
+  changed: boolean;
+}
+
+/** The kept results of an array, newest first, marking those where the outcome changed. */
+export function readinessHistory(reports: ReadinessReport[]): ReadinessHistoryRow[] {
+  return reports.map((r, i) => {
+    const brief = readinessBrief(r);
+    const badge = readinessBadge(brief);
+    const older = reports[i + 1];
+    return {
+      checkedAt: r.checked_at,
+      trigger: brief.trigger === "scheduled" ? "scheduled" : "manual",
+      badge,
+      detail: brief.failure ?? brief.summary,
+      changed: older !== undefined && readinessBadge(readinessBrief(older)).label !== badge.label,
+    };
+  });
 }

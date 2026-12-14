@@ -41,7 +41,7 @@ from app.schemas.storage import (
 from app.storage.base import GIB
 from app.storage.drivers import DRIVERS, SHARED_FREE_SPACE
 from app.storage.jobs import StorageRequest, create_storage_job
-from app.storage.readiness_service import latest, run_readiness
+from app.storage.readiness_service import ReadinessBusy, latest, run_readiness
 from app.vault.client import VaultError
 
 router = APIRouter(tags=["storage"])
@@ -325,6 +325,8 @@ async def storage_readiness(db: DbSession, user: CurrentUser, device_id: int) ->
         )
     try:
         row = await run_readiness(db, device, "manual")
+    except ReadinessBusy as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
     except VaultError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Vault: {exc}") from None
     if row.failure:

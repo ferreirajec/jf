@@ -3,7 +3,8 @@
 The latest result of each array is shown on the Storage page and raises a ``readiness``
 alert while it has errors; older results (STORAGE_READINESS_KEEP per array) show how it
 changed. A scheduled run skips the arrays in maintenance (an update is under way) and those
-a running job is working on.
+a running job is working on. One run at a time per array, on request or scheduled: a lock row
+(``storage_readiness_locks``) is taken for the run, and one older than LOCK_STALE is taken over.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 
 import structlog
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -21,6 +23,7 @@ from app.models import (
     DeviceStatus,
     JobTarget,
     StorageReadiness,
+    StorageReadinessLock,
     TargetStatus,
 )
 from app.san.service import fabrics_of_wwpns
@@ -34,6 +37,14 @@ from app.vault.credentials import resolve
 
 logger = structlog.get_logger("dcm.storage")
 
+# A run reads a handful of endpoints with a 60 s timeout each: a lock this old is left by a
+# run that died (worker killed, API restarted) and is taken over.
+LOCK_STALE = timedelta(minutes=15)
+
+
+class ReadinessBusy(StorageError):
+    """The checks of the array are already running."""
+
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
@@ -46,7 +57,46 @@ def is_array(device: Device) -> bool:
 
 async def run_readiness(db: AsyncSession, device: Device, trigger: str) -> StorageReadiness:
     """Runs the checks of one array and keeps the result, also when the array could not be
-    read (``failure``). Raises VaultError when the credential cannot be read from Vault."""
+    read (``failure``). Raises VaultError when the credential cannot be read from Vault, and
+    ReadinessBusy when the checks of the array are already running."""
+    device_id, hostname = device.id, device.hostname
+    if not await _claim(db, device_id):
+        raise ReadinessBusy(f"{hostname}: the checks are already running")
+    try:
+        return await _run(db, device, trigger)
+    except BaseException:
+        await db.rollback()
+        raise
+    finally:
+        await _release(db, device_id)
+
+
+async def _claim(db: AsyncSession, device_id: int) -> bool:
+    """Takes the array's lock, in its own commit so that every other session sees it."""
+    now = utcnow()
+    await db.execute(
+        delete(StorageReadinessLock).where(
+            StorageReadinessLock.device_id == device_id,
+            StorageReadinessLock.started_at < now - LOCK_STALE,
+        )
+    )
+    db.add(StorageReadinessLock(device_id=device_id, started_at=now))
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        return False
+    return True
+
+
+async def _release(db: AsyncSession, device_id: int) -> None:
+    await db.execute(
+        delete(StorageReadinessLock).where(StorageReadinessLock.device_id == device_id)
+    )
+    await db.commit()
+
+
+async def _run(db: AsyncSession, device: Device, trigger: str) -> StorageReadiness:
     credential = await db.get(Credential, device.api_credential_id)
     if credential is None:
         raise StorageError("the device has no API credential")
@@ -130,6 +180,7 @@ async def due_arrays(db: AsyncSession) -> list[int]:
                     Device.api_credential_id.is_not(None),
                     Device.status != DeviceStatus.MAINTENANCE,
                     Device.id.not_in(busy),
+                    Device.id.not_in(select(StorageReadinessLock.device_id)),
                 )
                 .order_by(Device.id)
             )
@@ -151,11 +202,12 @@ async def check_due(db: AsyncSession) -> int:
         device = await db.get(Device, device_id)
         if device is None:
             continue
+        hostname = device.hostname  # the rollback below expires the device
         try:
             await run_readiness(db, device, "scheduled")
         except (StorageError, VaultError) as exc:
             await db.rollback()
-            logger.warning("readiness not checked", device=device.hostname, error=str(exc))
+            logger.warning("readiness not checked", device=hostname, error=str(exc))
             continue
         done += 1
     return done
