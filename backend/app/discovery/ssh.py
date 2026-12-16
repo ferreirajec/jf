@@ -122,6 +122,20 @@ def collect(
             return _collect(_params(host, port, auth, timeout, extra), auth, platform, timeout)
     except HostKeyError as exc:
         raise SshError(str(exc)) from None
+    except (paramiko.SSHException, OSError, EOFError) as exc:
+        # The host key is fetched before the login: a failed key exchange ends here.
+        raise SshError(_ssh_error(exc)) from None
+
+
+def _ssh_error(exc: Exception) -> str:
+    message = f"SSH {type(exc).__name__}: {_first_line(exc)}"
+    if "Incompatible ssh peer" in message:
+        message += (
+            " - the device and this server share no SSH algorithm; on the device, enable a"
+            " supported key exchange (e.g. 'ip ssh server algorithm kex"
+            " diffie-hellman-group14-sha1') and an RSA key of 2048 bits or more"
+        )
+    return message
 
 
 def _collect(
@@ -161,7 +175,7 @@ def _collect(
     except SshError:
         raise
     except (NetmikoBaseException, paramiko.SSHException, OSError, EOFError, ValueError) as exc:
-        raise SshError(f"SSH {type(exc).__name__}: {_first_line(exc)}") from None
+        raise SshError(_ssh_error(exc)) from None
     return platform, outputs
 
 
