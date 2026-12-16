@@ -1,4 +1,5 @@
 import re
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 import structlog
@@ -8,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import CurrentUser, DbSession, require_roles
 from app.discovery import queue
+from app.discovery.conntest import target_of, test_target
 from app.discovery.ssh import supported_platforms
 from app.models import (
     Credential,
@@ -27,6 +29,9 @@ from app.models.user import Role, User
 from app.netnames import normalize_port
 from app.schemas.device import DeviceCreate, DeviceOut, DevicePage, DeviceUpdate
 from app.schemas.discovery import (
+    ConnectionResultOut,
+    ConnectionTestIn,
+    ConnectionTestOut,
     DeviceHealthOut,
     DiscoverAllOut,
     DiscoveryRunOut,
@@ -208,6 +213,9 @@ async def get_device(db: DbSession, _: CurrentUser, device_id: int) -> Device:
     return await _get_or_404(db, device_id)
 
 
+NOT_NULL = ("snmp_port", "ssh_port", "api_port", "api_verify_tls", "ssh_legacy_algorithms")
+
+
 @router.patch("/{device_id}", response_model=DeviceOut, dependencies=[can_write])
 async def update_device(db: DbSession, device_id: int, body: DeviceUpdate) -> Device:
     device = await _get_or_404(db, device_id)
@@ -216,7 +224,7 @@ async def update_device(db: DbSession, device_id: int, body: DeviceUpdate) -> De
     for field, value in data.items():
         if field == "management_ip" and value is not None:
             value = str(value)
-        if field in ("snmp_port", "ssh_port", "api_port", "api_verify_tls") and value is None:
+        if field in NOT_NULL and value is None:
             continue
         if field in ("management_ip", "ssh_port") and getattr(device, field) != value:
             # Another address is another SSH server: its key is learned again.
@@ -266,6 +274,34 @@ async def discover_device(
             "Assign an SNMP, SSH or API credential to the device first",
         )
     return await queue_discovery(db, device, "manual", user)
+
+
+@router.post("/{device_id}/connection-test", response_model=ConnectionTestOut)
+async def test_connection(
+    db: DbSession, device_id: int, body: ConnectionTestIn | None = None, _=can_discover
+) -> ConnectionTestOut:
+    """Try SNMP, SSH and API step by step with the device's settings, or with those given
+    (the form before it is saved). Nothing is stored, the SSH host key included."""
+    device = await _get_or_404(db, device_id)
+    overrides = body.model_dump(exclude_unset=True) if body else {}
+    for name in ("snmp_port", "ssh_port", "api_port", "api_verify_tls", "ssh_legacy_algorithms"):
+        if overrides.get(name, 0) is None:
+            del overrides[name]
+    if overrides.get("management_ip") is None:
+        overrides.pop("management_ip", None)
+    await _check_credentials(db, overrides)
+    target = target_of(device, overrides)
+    if not any(getattr(target, c) for c in CREDENTIAL_COLUMNS):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Choose an SNMP, SSH or API credential to test",
+        )
+    results = await test_target(db, target)
+    return ConnectionTestOut(
+        ok=all(r.ok for r in results),
+        tested_at=datetime.now(UTC),
+        results=[ConnectionResultOut.model_validate(r) for r in results],
+    )
 
 
 @router.get("/{device_id}/discovery-runs", response_model=list[DiscoveryRunOut])

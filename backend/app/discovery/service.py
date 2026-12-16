@@ -181,7 +181,7 @@ async def run_discovery(db: AsyncSession, run_id: int) -> DiscoveryRun:
         if device.ssh_credential_id is not None:
             credential = await db.get(Credential, device.ssh_credential_id)
             assert credential is not None
-            host_key = HostKey(expected=device.ssh_host_key)
+            host_key = HostKey(expected=device.ssh_host_key, legacy=device.ssh_legacy_algorithms)
             try:
                 await resolve(credential)
                 results.append(

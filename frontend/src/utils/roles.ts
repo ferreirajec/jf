@@ -6,6 +6,8 @@ export const canManageFirmware = (role?: Role) =>
 export const canRequestJobs = (role?: Role) => !!role && role !== "viewer" && role !== "auditor";
 export const canEditDevices = (role?: Role) =>
   role === "admin" || role === "operator" || role === "network-engineer" || role === "storage-engineer";
+/** Discovery and connection tests: editors and API accounts. */
+export const canDiscover = (role?: Role) => canEditDevices(role) || role === "automation";
 export const canReadAudit = (role?: Role) => role === "admin" || role === "auditor";
 
 export const ROLES: { value: Role; label: string; description: string }[] = [

@@ -22,6 +22,7 @@ class DeviceBase(BaseModel):
     ssh_credential_id: int | None = None
     ssh_port: int = Field(default=22, ge=1, le=65535)
     ssh_platform: str | None = Field(default=None, max_length=32)
+    ssh_legacy_algorithms: bool = False
     api_credential_id: int | None = None
     api_port: int = Field(default=443, ge=1, le=65535)
     api_platform: str | None = Field(default=None, max_length=32)
@@ -52,6 +53,7 @@ class DeviceUpdate(BaseModel):
     ssh_credential_id: int | None = None
     ssh_port: int | None = Field(default=None, ge=1, le=65535)
     ssh_platform: str | None = Field(default=None, max_length=32)
+    ssh_legacy_algorithms: bool | None = None
     api_credential_id: int | None = None
     api_port: int | None = Field(default=None, ge=1, le=65535)
     api_platform: str | None = Field(default=None, max_length=32)

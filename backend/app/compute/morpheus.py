@@ -151,6 +151,16 @@ class MorpheusDriver:
 
     # --- collection ----------------------------------------------------------------------
 
+    async def probe(self) -> str:
+        """Logged in by __aenter__; read the version and check read access (connection
+        test)."""
+        await self.get("/api/servers", max=1)
+        try:
+            version = (await self.get("/api/ping")).get("buildVersion")
+        except ComputeError:
+            version = None
+        return f"HPE Morpheus {version or '(version not given)'}"
+
     async def collect(self) -> DiscoveryResult:
         version = None
         try:

@@ -123,6 +123,14 @@ class SimplivityDriver:
             if not batch or total is None or len(items) >= int(total):
                 return items
 
+    async def probe(self) -> str:
+        """Logged in by __aenter__; read the versions (connection test)."""
+        version = await self.get("/version")
+        return (
+            f"OmniStack {version.get('SVTFS_Version') or '?'}, "
+            f"REST API {version.get('REST_API_Version') or '?'}"
+        )
+
     async def collect(self) -> DiscoveryResult:
         try:
             version = await self.get("/version")
