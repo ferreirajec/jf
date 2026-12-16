@@ -156,6 +156,12 @@ class OntapDriver:
 
     # --- discovery ----------------------------------------------------------------
 
+    async def probe(self) -> str:
+        """Log in and read who answered (connection test)."""
+        cluster = await self.request("GET", "/api/cluster", params={"fields": "name,version"})
+        version = _get(cluster, "version.full") or ""
+        return f"cluster {cluster.get('name') or '?'}, {version}".strip(", ")
+
     async def collect(self) -> DiscoveryResult:
         cluster = await self.request("GET", "/api/cluster", params={"fields": "name,uuid,version"})
         nodes = await self.records(

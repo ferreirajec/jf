@@ -101,3 +101,24 @@ class PluginOut(BaseModel):
     description: str
     enterprise_ids: list[int]
     platforms: list[str] = []
+
+
+class ConnectionStepOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    name: str
+    ok: bool
+    detail: str
+
+
+class ConnectionTestOut(BaseModel):
+    """One method (SNMP, SSH or API) of a connection test."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    method: str
+    credential: str
+    target: str
+    ok: bool
+    steps: list[ConnectionStepOut]
+    duration_ms: int

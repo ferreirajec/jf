@@ -29,6 +29,7 @@ import type {
   DeviceHealth,
   DeviceJob,
   DeviceUpdate,
+  ConnectionTest,
   DiscoveryRun,
   FirmwareImage,
   FirmwareImageInput,
@@ -184,6 +185,8 @@ export const api = {
   deleteDevice: (id: number) => request<void>(`/devices/${id}`, { method: "DELETE" }),
   forgetSshHostKey: (id: number) => request<Device>(`/devices/${id}/ssh-host-key`, { method: "DELETE" }),
   discoverDevice: (id: number) => request<DiscoveryRun>(`/devices/${id}/discover`, { method: "POST" }),
+  testConnection: (id: number) =>
+    request<ConnectionTest[]>(`/devices/${id}/test-connection`, { method: "POST" }),
   discoverAll: () => request<{ queued: number }>("/devices/discover-all", { method: "POST" }),
   discoveryRuns: (id: number) => request<DiscoveryRun[]>(`/devices/${id}/discovery-runs`),
   neighbors: (id: number) => request<Neighbor[]>(`/devices/${id}/neighbors`),

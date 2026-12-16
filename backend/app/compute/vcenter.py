@@ -178,6 +178,22 @@ class VcenterDriver:
     async def __aexit__(self, *exc: object) -> None:
         return None
 
+    async def probe(self) -> str:
+        """Log in and read who answered (connection test)."""
+        return await asyncio.to_thread(self._probe)
+
+    def _probe(self) -> str:
+        si = self._connect()
+        try:
+            return si.RetrieveContent().about.fullName
+        except vmodl.MethodFault as exc:
+            raise ComputeError(f"vSphere API: {_fault_message(exc)}") from exc
+        finally:
+            try:
+                Disconnect(si)
+            except Exception:  # noqa: BLE001 - the session expires on its own
+                pass
+
     async def collect(self) -> DiscoveryResult:
         about, datacenters = await asyncio.to_thread(self._fetch)
         return result_of(about, parse(datacenters))

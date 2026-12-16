@@ -121,6 +121,9 @@ print(json.dumps(body))' |
     -H 'Content-Type: application/json' \
     -d "{\"hostname\":\"ssh-$HOST\",\"management_ip\":\"$SSH_HOST\",\"ssh_port\":${SSH_PORT:-22},\"ssh_platform\":${PLATFORM:-null},\"vendor\":\"?\",\"device_type\":\"switch\",\"ssh_credential_id\":$CRED}" |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  # "Test connection" (through the API container, as the button does): TCP, handshake, login.
+  curl -fsS -X POST "$API/devices/$DEV/test-connection" -H "Authorization: Bearer $TOKEN" |
+    python3 -c 'import json,sys; r=json.load(sys.stdin)[0]; [print("   test", s["name"], "ok" if s["ok"] else "FAILED", s["detail"]) for s in r["steps"]]; assert r["method"] == "ssh" and r["ok"]'
   curl -fsS -X POST "$API/devices/$DEV/discover" -H "Authorization: Bearer $TOKEN" >/dev/null
   STATUS=pending
   for _ in $(seq 1 45); do
