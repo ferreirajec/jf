@@ -116,6 +116,14 @@ class HypervDriver:
     async def __aexit__(self, *exc: object) -> None:
         return None
 
+    async def probe(self) -> str:
+        """Log in over WinRM and run a one-line PowerShell command (connection test)."""
+        out = await asyncio.to_thread(
+            self.run, self.host, "Write-Output ([Environment]::MachineName)"
+        )
+        name = out.decode("utf-8-sig", "replace").strip()
+        return f"WinRM shell opened on {name or self.host}"
+
     async def collect(self) -> DiscoveryResult:
         first = await asyncio.to_thread(self.read, self.host)
         readings = [first]

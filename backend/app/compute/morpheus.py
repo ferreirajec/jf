@@ -151,6 +151,14 @@ class MorpheusDriver:
 
     # --- collection ----------------------------------------------------------------------
 
+    async def probe(self) -> str:
+        """The login happened on entering the driver (connection test)."""
+        try:
+            version = (await self.get("/api/ping")).get("buildVersion")
+        except ComputeError:
+            version = None
+        return f"logged in, Morpheus {version}" if version else "logged in"
+
     async def collect(self) -> DiscoveryResult:
         version = None
         try:

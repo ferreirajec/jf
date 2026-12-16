@@ -12,6 +12,7 @@ import { api } from "../services/api";
 import type { DeviceUpdate } from "../types/api";
 import { DeviceAlerts } from "../components/DeviceAlerts";
 import { ComputeSection } from "../components/ComputeSection";
+import { ConnectionTestPanel } from "../components/ConnectionTestPanel";
 import { SanSection } from "../components/SanSection";
 import { StorageSection } from "../components/StorageSection";
 import { HciSection } from "../components/HciSection";
@@ -238,6 +239,7 @@ export function DeviceDetailPage() {
           </label>
           {update.error && <p role="alert" className="text-red-600">{update.error.message}</p>}
         </div>
+        <ConnectionTestPanel deviceId={id} disabled={noCredential} />
       </section>
 
       <section className="rounded-lg bg-white p-4 shadow">

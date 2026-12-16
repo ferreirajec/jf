@@ -27,6 +27,7 @@ from app.models.user import Role, User
 from app.netnames import normalize_port
 from app.schemas.device import DeviceCreate, DeviceOut, DevicePage, DeviceUpdate
 from app.schemas.discovery import (
+    ConnectionTestOut,
     DeviceHealthOut,
     DiscoverAllOut,
     DiscoveryRunOut,
@@ -266,6 +267,27 @@ async def discover_device(
             "Assign an SNMP, SSH or API credential to the device first",
         )
     return await queue_discovery(db, device, "manual", user)
+
+
+@router.post("/{device_id}/test-connection", response_model=list[ConnectionTestOut])
+async def test_connection(db: DbSession, device_id: int, _=can_discover) -> list[ConnectionTestOut]:
+    """Check SNMP, SSH and the API with the device's credentials, step by step, and say
+    where each one stops. Nothing is stored: no discovery runs, no host key is learned."""
+    from app.discovery.probe import check_connections
+
+    device = await _get_or_404(db, device_id)
+    if not any(getattr(device, c) for c in CREDENTIAL_COLUMNS):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Assign an SNMP, SSH or API credential to the device first",
+        )
+    results = await check_connections(db, device)
+    logger.info(
+        "connection test",
+        device_id=device.id,
+        results={r.method: r.ok for r in results},
+    )
+    return [ConnectionTestOut.model_validate(r) for r in results]
 
 
 @router.get("/{device_id}/discovery-runs", response_model=list[DiscoveryRunOut])

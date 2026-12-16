@@ -209,6 +209,22 @@ export interface DiscoveryRun {
   finished_at: string | null;
 }
 
+export interface ConnectionStep {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+/** One method (SNMP, SSH or API) of a connection test. */
+export interface ConnectionTest {
+  method: "snmp" | "ssh" | "api";
+  credential: string;
+  target: string;
+  ok: boolean;
+  steps: ConnectionStep[];
+  duration_ms: number;
+}
+
 export interface Neighbor {
   id: number;
   local_port: string | null;

@@ -123,6 +123,15 @@ class SimplivityDriver:
             if not batch or total is None or len(items) >= int(total):
                 return items
 
+    async def probe(self) -> str:
+        """The login happened on entering the driver (connection test)."""
+        try:
+            version = await self.get("/version")
+        except ComputeError:
+            version = {}
+        release = version.get("SVTFS_Version")
+        return f"logged in, OmniStack {release}" if release else "logged in"
+
     async def collect(self) -> DiscoveryResult:
         try:
             version = await self.get("/version")

@@ -686,6 +686,29 @@ docker compose exec -e VAULT_TOKEN=dev-only-token -e VAULT_ADDR=http://127.0.0.1
 docker compose up -d backend worker beat
 ```
 
+## Testar ligação
+
+Na página de um dispositivo, em **Discovery settings**, o botão **Test connection** verifica
+cada método que tem credencial (SNMP, SSH, API) e mostra, passo a passo, onde parou. Não corre
+uma descoberta nem guarda nada (nem a host key SSH). Os três métodos correm em paralelo.
+
+| Método | Passos |
+|---|---|
+| SNMP | `GET` de sysObjectID, sysName e sysDescr. Com v2c, uma community errada não tem resposta: o erro diz isso |
+| SSH | porta TCP aberta → handshake SSH (algoritmos, mostra a host key) → host key igual à guardada → login → modo enable (quando a plataforma está definida e a credencial tem enable secret) |
+| API | porta TCP aberta → login na API da plataforma (ONTAP, Nimble/Alletra, WSAPI, vCenter, Hyper-V por WinRM, Morpheus, SimpliVity), com a versão que respondeu |
+
+Pela API: `POST /api/v1/devices/{id}/test-connection` (operador, engenheiros, automação e admin).
+O teste corre no contentor `backend`, a descoberta no `worker`; os dois estão na mesma rede.
+
+Para experimentar sem equipamentos, com o simulador SSH:
+
+```bash
+cd backend && .venv/bin/python -m tests.sshsim --base-port 2200   # cisco_ios em :2200
+# na aplicação: dispositivo 127.0.0.1, SSH port 2200, plataforma cisco_ios,
+# credencial SSH netops / sshpass123 (enable enablepass123) → Test connection
+```
+
 ## Host keys SSH
 
 Antes de enviar qualquer credencial, o DCM lê a host key do equipamento, sem autenticação, e
