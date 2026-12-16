@@ -32,6 +32,16 @@ SSH_PASSWORD = "sshpass123"
 ENABLE_SECRET = "enablepass123"
 
 
+# What an old Cisco IOS offers: SHA-1 key exchange, an ssh-rsa host key, CBC and HMAC-SHA1.
+LEGACY = {
+    "host_key_type": "ssh-rsa",
+    "kex_algs": ["diffie-hellman-group14-sha1", "diffie-hellman-group1-sha1"],
+    "signature_algs": ["ssh-rsa"],
+    "encryption_algs": ["aes128-cbc", "3des-cbc"],
+    "mac_algs": ["hmac-sha1"],
+}
+
+
 @dataclass(frozen=True)
 class SimImage:
     """A firmware image the fake file server offers. Booting it rewrites the recorded
@@ -398,13 +408,18 @@ async def start(
     base_port: int = 0,
     authorized_key: str | None = None,
     reload_seconds: float = 2.0,
+    algorithms: dict | None = None,
+    platforms: tuple[str, ...] | None = None,
 ) -> list[tuple[SimDevice, int, asyncssh.SSHAcceptor]]:
     """Start one listener per device. Returns (device, port, server); the device holds
-    the state an upgrade changes (``device.reset()`` puts it back)."""
-    host_key = asyncssh.generate_private_key("ssh-ed25519")
+    the state an upgrade changes (``device.reset()`` puts it back). ``algorithms`` limits
+    what the server offers (see ``LEGACY``); ``platforms`` limits the devices started."""
+    algorithms = dict(algorithms or {})
+    host_key = asyncssh.generate_private_key(algorithms.pop("host_key_type", "ssh-ed25519"))
     keys = asyncssh.import_authorized_keys(authorized_key) if authorized_key else None
     started = []
-    for offset, (platform, hostname, secret) in enumerate(DEVICES):
+    devices = [d for d in DEVICES if platforms is None or d[0] in platforms]
+    for offset, (platform, hostname, secret) in enumerate(devices):
         device = SimDevice(platform, hostname, secret, reload_seconds)
         server = await asyncssh.create_server(
             lambda d=device: _Server(d, keys),
@@ -415,6 +430,7 @@ async def start(
             line_editor=True,
             line_echo=True,
             encoding="utf-8",
+            **algorithms,
         )
         port = server.sockets[0].getsockname()[1]
         started.append((device, port, server))
