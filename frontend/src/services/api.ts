@@ -23,6 +23,7 @@ import type {
   Credential,
   CredentialCreate,
   Datacenter,
+  ConnectionTest,
   Device,
   DeviceCreate,
   DeviceFirmware,
@@ -183,6 +184,8 @@ export const api = {
     request<Device>(`/devices/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteDevice: (id: number) => request<void>(`/devices/${id}`, { method: "DELETE" }),
   forgetSshHostKey: (id: number) => request<Device>(`/devices/${id}/ssh-host-key`, { method: "DELETE" }),
+  testConnection: (id: number) =>
+    request<ConnectionTest>(`/devices/${id}/connection-test`, { method: "POST", body: "{}" }),
   discoverDevice: (id: number) => request<DiscoveryRun>(`/devices/${id}/discover`, { method: "POST" }),
   discoverAll: () => request<{ queued: number }>("/devices/discover-all", { method: "POST" }),
   discoveryRuns: (id: number) => request<DiscoveryRun[]>(`/devices/${id}/discovery-runs`),

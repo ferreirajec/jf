@@ -136,6 +136,12 @@ class NimbleDriver(HpeRestClient):
         except StorageError:
             return []
 
+    async def probe(self) -> str:
+        """Log in and read the group name and version (connection test)."""
+        groups = await self.list("groups")
+        group = groups[0] if groups else {}
+        return f"group {group.get('name')}, NimbleOS {group.get('version_current') or '?'}"
+
     async def collect(self) -> DiscoveryResult:
         groups = await self.list("groups")
         group = groups[0] if groups else {}

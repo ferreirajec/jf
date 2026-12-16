@@ -69,6 +69,8 @@ class Device(Base):
     # (SSH_HOST_KEY_POLICY=tofu) and required to match from then on.
     ssh_host_key: Mapped[str | None] = mapped_column(Text)
     ssh_host_key_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Old devices that only know SHA-1 key exchange, ssh-rsa host keys, 3DES or MD5.
+    ssh_legacy_algorithms: Mapped[bool] = mapped_column(default=False, server_default="0")
 
     # Management REST API (storage arrays), alongside or instead of SNMP and SSH
     api_credential_id: Mapped[int | None] = mapped_column(

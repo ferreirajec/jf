@@ -1,6 +1,8 @@
 from datetime import datetime
+from ipaddress import IPv4Address, IPv6Address
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.discovery import RunStatus
 
@@ -101,3 +103,45 @@ class PluginOut(BaseModel):
     description: str
     enterprise_ids: list[int]
     platforms: list[str] = []
+
+
+class ConnectionTestIn(BaseModel):
+    """Settings to test instead of the device's saved ones (the form before it is saved).
+    Fields left out keep the device's value; a credential set to null is not tested."""
+
+    management_ip: IPv4Address | IPv6Address | None = None
+    credential_id: int | None = None
+    snmp_port: int | None = Field(default=None, ge=1, le=65535)
+    ssh_credential_id: int | None = None
+    ssh_port: int | None = Field(default=None, ge=1, le=65535)
+    ssh_platform: str | None = Field(default=None, max_length=32)
+    ssh_legacy_algorithms: bool | None = None
+    api_credential_id: int | None = None
+    api_port: int | None = Field(default=None, ge=1, le=65535)
+    api_platform: str | None = Field(default=None, max_length=32)
+    api_verify_tls: bool | None = None
+
+
+class ConnectionStepOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    name: str
+    ok: bool
+    detail: str
+    warning: bool
+
+
+class ConnectionResultOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    protocol: Literal["snmp", "ssh", "api"]
+    ok: bool
+    steps: list[ConnectionStepOut]
+    hint: str | None
+    elapsed_ms: int
+
+
+class ConnectionTestOut(BaseModel):
+    ok: bool
+    tested_at: datetime
+    results: list[ConnectionResultOut]

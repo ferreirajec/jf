@@ -22,7 +22,13 @@ from netmiko.base_connection import BaseConnection
 from netmiko.exceptions import NetmikoBaseException
 
 from app.discovery.hostkeys import HostKey, HostKeyError, pinned, verify
-from app.discovery.ssh import SshAuth, _first_line, _params, supported_platforms
+from app.discovery.ssh import (
+    SshAuth,
+    _first_line,
+    _params,
+    ssh_error_text,
+    supported_platforms,
+)
 from app.plugins.registry import get_ssh_plugin
 
 SSH_ERRORS = (NetmikoBaseException, paramiko.SSHException, OSError, EOFError, ValueError)
@@ -312,11 +318,12 @@ def upgrade(
     options: Options,
     progress: Progress,
     host_key: str | None = None,
+    legacy_algorithms: bool = False,
 ) -> Outcome:
     """``host_key`` is the key stored on the device: the device must present it (or, with
     none stored, the policy decides) and every login of the upgrade is pinned to it."""
     try:
-        key = HostKey(expected=host_key)
+        key = HostKey(expected=host_key, legacy=legacy_algorithms)
         verify(host, port, key, options.ssh_timeout)
         with pinned(host, port, key) as extra:
             options = replace(options, ssh_extra=extra)
@@ -326,7 +333,7 @@ def upgrade(
     except (UpgradeError, Cancelled):
         raise
     except SSH_ERRORS as exc:
-        raise UpgradeError(f"SSH {type(exc).__name__}: {_first_line(exc)}") from None
+        raise UpgradeError(ssh_error_text(exc, legacy_algorithms)) from None
 
 
 def _upgrade(host, port, auth, platform, image, options, progress) -> Outcome:  # noqa: C901

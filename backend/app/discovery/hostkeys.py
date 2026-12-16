@@ -26,6 +26,26 @@ import paramiko
 
 from app.core.config import get_settings
 
+# Algorithms of old devices (IOS 12.x/15.x, older NX-OS, SAN-OS, Fabric OS): SHA-1 key
+# exchange and host key signatures, 3DES and MD5. Only offered when the device allows
+# legacy algorithms; modern ones always come first, so a device that knows them uses them.
+LEGACY_ALGORITHMS: dict[str, list[str]] = {
+    "kex": [
+        "diffie-hellman-group-exchange-sha1",
+        "diffie-hellman-group14-sha1",
+        "diffie-hellman-group1-sha1",
+    ],
+    "keys": ["ssh-rsa"],
+    "pubkeys": ["ssh-rsa"],
+    "ciphers": ["3des-cbc"],
+    "macs": ["hmac-md5", "hmac-md5-96"],
+}
+
+
+def disabled_algorithms(legacy: bool) -> dict[str, list[str]]:
+    """Paramiko's ``disabled_algorithms`` for a device."""
+    return {} if legacy else {k: list(v) for k, v in LEGACY_ALGORITHMS.items()}
+
 
 class HostKeyError(Exception):
     """The device's SSH host key is unknown (strict) or not the one stored."""
@@ -38,6 +58,7 @@ class HostKey:
     expected: str | None = None  # "ssh-ed25519 AAAA..." as stored on the device
     seen: str | None = None  # the key the device presented
     new: bool = False  # seen for the first time (tofu): the caller should store it
+    legacy: bool = False  # the device may use legacy algorithms (SHA-1 kex, ssh-rsa...)
 
 
 def fingerprint(line: str | None) -> str | None:
@@ -51,10 +72,10 @@ def fingerprint(line: str | None) -> str | None:
     return "SHA256:" + base64.b64encode(hashlib.sha256(blob).digest()).decode().rstrip("=")
 
 
-def fetch(host: str, port: int, timeout: float) -> str:
+def fetch(host: str, port: int, timeout: float, legacy: bool = False) -> str:
     """The server's host key as "type base64". No authentication is attempted."""
     sock = socket.create_connection((host, port), timeout=timeout)
-    transport = paramiko.Transport(sock)
+    transport = paramiko.Transport(sock, disabled_algorithms=disabled_algorithms(legacy))
     try:
         transport.banner_timeout = timeout
         transport.start_client(timeout=timeout)
@@ -74,7 +95,7 @@ def verify(host: str, port: int, key: HostKey, timeout: float, policy: str | Non
     policy = policy or get_settings().ssh_host_key_policy
     if policy == "off":
         return
-    seen = fetch(host, port, timeout)
+    seen = fetch(host, port, timeout, key.legacy)
     key.seen = seen
     if key.expected:
         if not _same(key.expected, seen):
@@ -94,9 +115,11 @@ def verify(host: str, port: int, key: HostKey, timeout: float, policy: str | Non
 
 @contextmanager
 def pinned(host: str, port: int, key: HostKey) -> Iterator[dict]:
-    """Netmiko parameters that accept only ``key.seen``. Empty when nothing was verified."""
+    """Netmiko parameters that accept only ``key.seen`` (none when nothing was verified),
+    and the algorithms the device may use."""
+    algorithms = {"disabled_algorithms": disabled_algorithms(key.legacy)}
     if not key.seen:
-        yield {}
+        yield algorithms
         return
     keytype, blob = key.seen.split()[:2]
     known = paramiko.HostKeys()
@@ -107,6 +130,7 @@ def pinned(host: str, port: int, key: HostKey) -> Iterator[dict]:
     try:
         known.save(path)
         yield {
+            **algorithms,
             "ssh_strict": True,
             "system_host_keys": False,
             "alt_host_keys": True,

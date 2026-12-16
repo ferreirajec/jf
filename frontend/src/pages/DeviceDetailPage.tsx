@@ -18,7 +18,8 @@ import { HciSection } from "../components/HciSection";
 import { SwitchPortsSection } from "../components/SwitchPortsSection";
 import { isComputePlatform, PLATFORM_LABEL } from "../utils/compute";
 import { credentialSummary, formatDate, formatUptime, hasCredential } from "../utils/format";
-import { canEditDevices } from "../utils/roles";
+import { canDiscover, canEditDevices } from "../utils/roles";
+import { ConnectionTestPanel } from "../components/ConnectionTestPanel";
 
 function Info({ label, value, mono }: { label: string; value: string | number | null | undefined; mono?: boolean }) {
   return (
@@ -47,6 +48,8 @@ export function DeviceDetailPage() {
       qc.invalidateQueries({ queryKey: ["credentials"] });
     },
   });
+
+  const connectionTest = useMutation({ mutationFn: () => api.testConnection(id) });
 
   const forgetKey = useMutation({
     mutationFn: () => api.forgetSshHostKey(id),
@@ -87,6 +90,21 @@ export function DeviceDetailPage() {
           <p className="font-mono text-sm text-slate-500">{d.management_ip}</p>
         </div>
         <div className="text-right">
+          {canDiscover(me.data?.role) && (
+            <button
+              type="button"
+              onClick={() => connectionTest.mutate()}
+              disabled={connectionTest.isPending || noCredential}
+              title={
+                noCredential
+                  ? "Assign an SNMP, SSH or API credential first"
+                  : "Try SNMP, SSH and API step by step, without storing anything"
+              }
+              className="mr-2 rounded border border-slate-300 bg-white px-3 py-1.5 text-sm hover:bg-slate-100 disabled:opacity-50"
+            >
+              {connectionTest.isPending ? "Testing…" : "Test connections"}
+            </button>
+          )}
           <button
             onClick={() => discover.mutate()}
             disabled={busy || noCredential}
@@ -104,6 +122,13 @@ export function DeviceDetailPage() {
           {d.status === "online" ? "Last discovery partly failed" : "Last discovery failed"}: {d.last_discovery_error}
         </p>
       )}
+
+      <ConnectionTestPanel
+        test={connectionTest.data}
+        error={connectionTest.error}
+        running={connectionTest.isPending}
+        onClose={() => connectionTest.reset()}
+      />
 
       <DeviceAlerts deviceId={id} />
 
@@ -160,6 +185,17 @@ export function DeviceDetailPage() {
             </select>
           </label>
           {portInput("ssh_port", "SSH port")}
+          <label
+            className="flex items-center gap-2 pb-1"
+            title="For old switches (IOS 12.x/15.x, older NX-OS, SAN-OS, Fabric OS) that only know SHA-1 key exchange, ssh-rsa host keys, 3DES or MD5. Modern algorithms are still tried first."
+          >
+            <input
+              type="checkbox"
+              checked={d.ssh_legacy_algorithms}
+              onChange={(e) => update.mutate({ ssh_legacy_algorithms: e.target.checked })}
+            />
+            Allow legacy SSH algorithms
+          </label>
           <div className="w-full text-sm" data-testid="ssh-host-key">
             <span className="text-slate-500">SSH host key: </span>
             {d.ssh_host_key_fingerprint ? (

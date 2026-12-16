@@ -708,6 +708,35 @@ e use **Forget**: a próxima
 descoberta guarda a chave nova. Mudar o IP ou a porta SSH do dispositivo também esquece a
 chave. As duas ações ficam na auditoria.
 
+## Testar as ligações
+
+O botão **Test connections** na página do dispositivo experimenta cada protocolo com
+credencial (SNMP, SSH e API) passo a passo e mostra onde falha, com uma sugestão do que
+verificar. Não guarda nada: nem inventário, nem host key, nem uma corrida de descoberta.
+
+| Protocolo | Passos |
+|---|---|
+| SNMP | GET de `sysName`, `sysDescr` e `sysObjectID` |
+| SSH | ligação TCP; banner e algoritmos que o equipamento oferece; host key (comparada com a guardada); login e prompt; modo enable, se a credencial tiver enable secret |
+| API | ligação TCP; login e versão (cluster ONTAP, grupo Nimble, sistema WSAPI, vCenter, PowerShell no Hyper-V, Morpheus, OmniStack) |
+
+`POST /api/v1/devices/{id}/connection-test` aceita no corpo os mesmos campos do dispositivo
+(credenciais, portas, plataformas, `ssh_legacy_algorithms`) para testar valores que ainda não
+foram guardados. Os campos omitidos usam os do dispositivo.
+
+### Switches antigos: algoritmos SSH legacy
+
+Switches antigos (IOS 12.x/15.x, NX-OS e SAN-OS antigos, Fabric OS antigo) só conhecem
+algoritmos SHA-1 e dão o erro `Incompatible ssh peer (no acceptable kex algorithm)`. Para
+esses equipamentos, ative **Allow legacy SSH algorithms** em *Discovery settings*. A opção
+permite troca de chaves SHA-1 (`diffie-hellman-group1/14/group-exchange-sha1`), host keys
+`ssh-rsa`, 3DES e MD5. Os algoritmos modernos continuam a ser tentados primeiro. A opção é por
+dispositivo e vale para a descoberta, os testes e os upgrades de firmware.
+
+Sem a opção, estes algoritmos estão desligados. O teste de ligação e o erro da descoberta dizem
+quando o equipamento só oferece algoritmos legacy. Quando possível, atualize o firmware do
+switch.
+
 ## Migrações (Alembic)
 
 O esquema da base de dados é gerido por migrações em `backend/alembic/versions`. No Docker são
@@ -1312,7 +1341,7 @@ scripts/    smoke-test.sh
 | GET | `/api/v1/topology/datacenter` | autenticado (filtro: `site`) |
 | PUT/DELETE | `/api/v1/topology/positions` (DELETE: `map=network` ou `map=datacenter`) | admin, operator, network-engineer, storage-engineer |
 | POST/PATCH/DELETE | `/api/v1/devices[/{id}]` | admin, operator, network-engineer, storage-engineer |
-| POST | `/api/v1/devices/{id}/discover`, `/devices/discover-all` | admin, operator, engineers, automation |
+| POST | `/api/v1/devices/{id}/discover`, `/devices/discover-all`, `/devices/{id}/connection-test` | admin, operator, engineers, automation |
 | DELETE | `/api/v1/devices/{id}/ssh-host-key` (esquecer a host key guardada) | admin, operator, network-engineer, storage-engineer |
 | GET | `/api/v1/devices/{id}/neighbors`, `/devices/{id}/discovery-runs` | autenticado |
 | GET | `/api/v1/devices/{id}/switchports` (portas, VLANs, hosts ligados, diferenças), `/devices/{id}/mac-table` | autenticado |

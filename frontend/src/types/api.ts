@@ -76,6 +76,7 @@ export interface Device {
   ssh_host_key: string | null;
   ssh_host_key_fingerprint: string | null;
   ssh_host_key_seen_at: string | null;
+  ssh_legacy_algorithms: boolean;
   api_credential_id: number | null;
   api_port: number;
   api_platform: string | null;
@@ -98,6 +99,7 @@ export type DeviceCreate = Pick<Device, "hostname" | "management_ip" | "vendor" 
       | "ssh_credential_id"
       | "ssh_port"
       | "ssh_platform"
+      | "ssh_legacy_algorithms"
       | "api_credential_id"
       | "api_port"
       | "api_platform"
@@ -106,6 +108,30 @@ export type DeviceCreate = Pick<Device, "hostname" | "management_ip" | "vendor" 
   >;
 
 export type DeviceUpdate = Partial<DeviceCreate>;
+
+export type ConnectionProtocol = "snmp" | "ssh" | "api";
+
+export interface ConnectionStep {
+  name: string;
+  ok: boolean;
+  detail: string;
+  /** Passed, but worth a look (legacy SSH algorithms, host key not stored yet). */
+  warning: boolean;
+}
+
+export interface ConnectionResult {
+  protocol: ConnectionProtocol;
+  ok: boolean;
+  steps: ConnectionStep[];
+  hint: string | null;
+  elapsed_ms: number;
+}
+
+export interface ConnectionTest {
+  ok: boolean;
+  tested_at: string;
+  results: ConnectionResult[];
+}
 
 export type HealthStatus = "ok" | "warning" | "critical" | "unknown";
 export const HEALTH_STATUSES: HealthStatus[] = ["critical", "warning", "ok", "unknown"];

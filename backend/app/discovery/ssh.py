@@ -122,6 +122,8 @@ def collect(
             return _collect(_params(host, port, auth, timeout, extra), auth, platform, timeout)
     except HostKeyError as exc:
         raise SshError(str(exc)) from None
+    except SSH_ERRORS as exc:
+        raise SshError(ssh_error_text(exc, host_key.legacy)) from None
 
 
 def _collect(
@@ -160,14 +162,32 @@ def _collect(
                 )
     except SshError:
         raise
-    except (NetmikoBaseException, paramiko.SSHException, OSError, EOFError, ValueError) as exc:
-        raise SshError(f"SSH {type(exc).__name__}: {_first_line(exc)}") from None
+    except SSH_ERRORS as exc:
+        legacy = not params.get("disabled_algorithms")
+        raise SshError(ssh_error_text(exc, legacy)) from None
     return platform, outputs
 
 
 def _first_line(exc: Exception) -> str:
     text = str(exc).strip()
     return text.splitlines()[0] if text else "no details"
+
+
+SSH_ERRORS = (NetmikoBaseException, paramiko.SSHException, OSError, EOFError, ValueError)
+LEGACY_HINT = (
+    " - the device only offers legacy SSH algorithms (SHA-1 key exchange, ssh-rsa host key,"
+    " 3DES or MD5): turn on 'Allow legacy SSH algorithms' on the device, or update its"
+    " firmware/SSH settings"
+)
+
+
+def ssh_error_text(exc: BaseException, legacy: bool = False) -> str:
+    """One line for an SSH failure, with a hint when the device and DCM share no
+    algorithm and legacy ones are not allowed yet."""
+    text = f"SSH {type(exc).__name__}: {_first_line(exc)}"  # type: ignore[arg-type]
+    if not legacy and "incompatible ssh" in text.lower():
+        text += LEGACY_HINT
+    return text
 
 
 async def discover_ssh(

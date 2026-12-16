@@ -133,6 +133,12 @@ class WsapiDriver(HpeRestClient):
         except StorageError:
             return []
 
+    async def probe(self) -> str:
+        """Log in and read the system name, model and version (connection test)."""
+        system = await self.request("GET", "/api/v1/system")
+        model = model_name(system.get("model")) or "array"
+        return f"{system.get('name')}, HPE {model}, OS {system.get('systemVersion') or '?'}"
+
     async def collect(self) -> DiscoveryResult:
         system = await self.request("GET", "/api/v1/system")
         model = model_name(system.get("model"))

@@ -18,6 +18,8 @@ dependencies = [
     "cryptography>=43",
     "celery[redis]>=5.4",
     "netmiko>=4.4,<5",
+    # 5.x dropped SHA-1 key exchange and ssh-rsa, which old switches need (legacy option).
+    "paramiko>=4,<5",
     "ntc-templates>=7",
     "httpx>=0.27",  # storage array REST APIs
     "pyvmomi>=8.0.3",  # VMware vCenter / ESXi (vSphere API)

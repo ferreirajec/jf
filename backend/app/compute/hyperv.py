@@ -62,6 +62,11 @@ BOOTSTRAP = (
     "$s = $input | Out-String; & ([ScriptBlock]::Create($s))"
 )
 SCRIPT_NAME = "hyperv_inventory.ps1"
+# Connection test: the host name and the OS, without the inventory.
+PROBE_SCRIPT = (
+    "'{0}, {1}, PowerShell {2}' -f [Environment]::MachineName, "
+    "[Environment]::OSVersion.VersionString, $PSVersionTable.PSVersion"
+)
 POWER = {"Running": "on", "Off": "off", "Saved": "suspended", "Paused": "suspended"}
 
 
@@ -115,6 +120,14 @@ class HypervDriver:
 
     async def __aexit__(self, *exc: object) -> None:
         return None
+
+    async def probe(self) -> str:
+        """Log in over WinRM and run a one-line PowerShell (connection test)."""
+        out = await asyncio.to_thread(self.run, self.host, PROBE_SCRIPT)
+        text = out.decode("utf-8-sig", "replace").strip()
+        if not text:
+            raise ComputeError(f"{self.host}: PowerShell gave no output")
+        return f"PowerShell on {text.splitlines()[0]}"
 
     async def collect(self) -> DiscoveryResult:
         first = await asyncio.to_thread(self.read, self.host)

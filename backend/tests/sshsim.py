@@ -421,6 +421,32 @@ async def start(
     return started
 
 
+# What an old IOS 12.x / 15.x SSH server offers: SHA-1 key exchange and ssh-rsa only.
+LEGACY_KEX = ("diffie-hellman-group14-sha1", "diffie-hellman-group1-sha1")
+LEGACY_HOST_KEY_ALGS = ("ssh-rsa",)
+
+
+async def start_legacy(
+    host: str = "127.0.0.1", port: int = 0
+) -> tuple[SimDevice, int, asyncssh.SSHAcceptor]:
+    """One old Cisco IOS switch that only knows legacy algorithms."""
+    device = SimDevice("cisco_ios", "old-sw-01", ENABLE_SECRET, 0.5)
+    key = asyncssh.generate_private_key("ssh-rsa", key_size=2048)
+    key.sig_algorithms = tuple(a.encode() for a in LEGACY_HOST_KEY_ALGS)  # no rsa-sha2-*
+    server = await asyncssh.create_server(
+        lambda: _Server(device, None),
+        host,
+        port,
+        server_host_keys=[key],
+        kex_algs=list(LEGACY_KEX),
+        process_factory=lambda p: _cli(p, device),
+        line_editor=True,
+        line_echo=True,
+        encoding="utf-8",
+    )
+    return device, server.sockets[0].getsockname()[1], server
+
+
 async def _main(host: str, base_port: int) -> None:
     for device, port, _ in await start(host, base_port):
         print(f"{device.platform} {device.hostname} listening on {host}:{port}", flush=True)
